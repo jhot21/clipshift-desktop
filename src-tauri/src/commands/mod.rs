@@ -18,10 +18,144 @@ pub fn generate_topic() -> String {
     format!("clipshift-{}", suffix)
 }
 
-/// Temporary stub — full AppState defined in Task 16.
+use std::sync::Arc;
+use tauri::{AppHandle, State};
+use tokio::sync::{mpsc, watch, Mutex, RwLock};
+use tokio_util::sync::CancellationToken;
+use crate::{
+    backend::ntfy::NtfyBackend,
+    config::AppConfig,
+    error::AppError,
+    tray::TrayHandle,
+    types::{MsgEvent, SyncStatus},
+};
+
 pub struct AppState {
-    pub paused: tokio::sync::Mutex<bool>,
-    pub tray: std::sync::Arc<crate::tray::TrayHandle>,
+    pub config: Arc<RwLock<AppConfig>>,
+    pub sse_abort: Mutex<Option<tokio::task::AbortHandle>>,
+    pub status_tx: watch::Sender<SyncStatus>,
+    pub msg_tx: mpsc::Sender<MsgEvent>,
+    pub shutdown: CancellationToken,
+    /// Session-only pause flag — shared with SyncEngine.
+    pub paused: Arc<Mutex<bool>>,
+    /// TrayHandle for updating status from Tauri commands (e.g. toggle_pause).
+    pub tray: Arc<TrayHandle>,
+}
+
+#[tauri::command]
+pub async fn get_config(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let cfg = state.config.read().await;
+    serde_json::to_value(&*cfg).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn save_general(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    device_name: String,
+    notifications_enabled: bool,
+    launch_at_login: bool,
+) -> Result<(), String> {
+    let mut cfg = state.config.write().await;
+    cfg.device_name = device_name;
+    cfg.notifications_enabled = notifications_enabled;
+    save_config_to_disk(&cfg, &app)?;
+    drop(cfg);
+    use tauri_plugin_autostart::ManagerExt;
+    if launch_at_login { app.autolaunch().enable() } else { app.autolaunch().disable() }
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn save_backend(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    host: String,
+    topic: String,
+    token: Option<String>,
+) -> Result<(), String> {
+    validate_topic(&topic)?;
+
+    {
+        let mut cfg = state.config.write().await;
+        cfg.backend.ntfy.host = host.clone();
+        cfg.backend.ntfy.topic = topic.clone();
+        save_config_to_disk(&cfg, &app)?;
+    }
+
+    use tauri_plugin_keyring::KeyringExt;
+    if let Some(t) = &token {
+        app.keyring().set_password("clipshift", "clipshift.ntfy_token", t)
+            .map_err(|e| AppError::Keychain(e.to_string()).to_string())?;
+    } else {
+        let _ = app.keyring().delete_password("clipshift", "clipshift.ntfy_token");
+    }
+
+    // Abort old SseTask and spawn a fresh one with the new backend config.
+    // Holding the lock across abort+spawn prevents double-spawn races.
+    let mut abort_guard = state.sse_abort.lock().await;
+    if let Some(h) = abort_guard.take() { h.abort(); }
+    let backend = Arc::new(NtfyBackend::new(host, topic, token));
+    let handle = crate::sse_task::spawn(
+        backend,
+        state.msg_tx.clone(),
+        state.status_tx.clone(),
+        state.shutdown.clone(),
+    );
+    *abort_guard = Some(handle);
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn save_encryption(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    enabled: bool,
+    passphrase: Option<String>,
+) -> Result<(), String> {
+    use tauri_plugin_keyring::KeyringExt;
+    if enabled {
+        let p = passphrase.ok_or("Passphrase required when encryption is enabled")?;
+        app.keyring().set_password("clipshift", "clipshift.passphrase", &p)
+            .map_err(|e| AppError::Keychain(e.to_string()).to_string())?;
+    } else {
+        let _ = app.keyring().delete_password("clipshift", "clipshift.passphrase");
+    }
+    let mut cfg = state.config.write().await;
+    cfg.crypto.enabled = enabled;
+    save_config_to_disk(&cfg, &app)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_generate_topic() -> String { generate_topic() }
+
+#[tauri::command]
+pub async fn test_connection(host: String, topic: String, token: Option<String>) -> Result<(), String> {
+    let payload = serde_json::json!({"topic": topic, "title": "ClipSHIFT Test",
+        "message": "Connection test", "tags": ["white_check_mark"], "priority": 3});
+    let client = reqwest::Client::new();
+    let mut req = client.post(format!("{}/", host.trim_end_matches('/'))).json(&payload);
+    if let Some(t) = &token { req = req.header("Authorization", format!("Bearer {}", t)); }
+    let resp = req.send().await.map_err(|e| e.to_string())?;
+    if resp.status().is_success() { Ok(()) } else { Err(format!("ntfy returned {}", resp.status())) }
+}
+
+#[tauri::command]
+pub async fn toggle_pause(state: State<'_, AppState>) -> Result<bool, String> {
+    let mut paused = state.paused.lock().await;
+    *paused = !*paused;
+    let new_state = *paused;
+    drop(paused);
+    state.tray.set_status(if new_state { SyncStatus::Paused } else { SyncStatus::Connected });
+    Ok(new_state)
+}
+
+fn save_config_to_disk(cfg: &AppConfig, app: &AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let path = app.path().app_data_dir().map_err(|e: tauri::Error| e.to_string())?.join("config.toml");
+    cfg.save(&path).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -38,7 +172,6 @@ mod tests {
 
     #[test]
     fn empty_topic_passes() {
-        // Empty = "no topic configured" — valid to save
         assert!(validate_topic("").is_ok());
     }
 
@@ -49,8 +182,8 @@ mod tests {
 
     #[test]
     fn invalid_chars_fail() {
-        assert!(validate_topic("my topic").is_err()); // space
-        assert!(validate_topic("my/topic").is_err()); // slash
+        assert!(validate_topic("my topic").is_err());
+        assert!(validate_topic("my/topic").is_err());
     }
 
     #[test]
@@ -59,7 +192,7 @@ mod tests {
             let t = generate_topic();
             assert!(validate_topic(&t).is_ok());
             assert!(t.starts_with("clipshift-"));
-            assert_eq!(t.len(), 26); // 10 + 16
+            assert_eq!(t.len(), 26);
         }
     }
 }
