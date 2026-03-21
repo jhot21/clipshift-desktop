@@ -45,6 +45,10 @@ impl SseParser {
     }
 }
 
+impl Default for SseParser {
+    fn default() -> Self { Self::new() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
