@@ -40,6 +40,8 @@ pub struct AppState {
     pub paused: Arc<Mutex<bool>>,
     /// TrayHandle for updating status from Tauri commands (e.g. toggle_pause).
     pub tray: Arc<TrayHandle>,
+    /// Active backend — updated by save_backend to pick up new host/topic/token.
+    pub backend: Arc<RwLock<Arc<dyn crate::backend::SyncBackend>>>,
 }
 
 #[tauri::command]
@@ -95,9 +97,11 @@ pub async fn save_backend(
     // Holding the lock across abort+spawn prevents double-spawn races.
     let mut abort_guard = state.sse_abort.lock().await;
     if let Some(h) = abort_guard.take() { h.abort(); }
-    let backend = Arc::new(NtfyBackend::new(host, topic, token));
+    let new_backend: Arc<dyn crate::backend::SyncBackend> = Arc::new(NtfyBackend::new(host, topic, token));
+    // Update shared backend so SyncEngine uses it for future publishes.
+    *state.backend.write().await = Arc::clone(&new_backend);
     let handle = crate::sse_task::spawn(
-        backend,
+        new_backend,
         state.msg_tx.clone(),
         state.status_tx.clone(),
         state.shutdown.clone(),
@@ -184,6 +188,12 @@ mod tests {
     fn invalid_chars_fail() {
         assert!(validate_topic("my topic").is_err());
         assert!(validate_topic("my/topic").is_err());
+    }
+
+    #[test]
+    fn unicode_alphanumeric_fails() {
+        assert!(validate_topic("café").is_err());   // é is alphanumeric but not ASCII
+        assert!(validate_topic("主題").is_err());   // Unicode chars
     }
 
     #[test]

@@ -10,14 +10,18 @@ pub struct SseParser {
 impl SseParser {
     pub fn new() -> Self { Self { pending_id: None, pending_data: None } }
 
-    pub fn push(&mut self, chunk: &[u8]) -> Option<MsgEvent> {
-        let text = std::str::from_utf8(chunk).ok()?;
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<MsgEvent> {
+        let text = match std::str::from_utf8(chunk) {
+            Ok(t) => t,
+            Err(_) => return vec![],
+        };
+        let mut events = Vec::new();
         for line in text.lines() {
             if let Some(event) = self.process_line(line.trim_end_matches('\r')) {
-                return Some(event);
+                events.push(event);
             }
         }
-        None
+        events
     }
 
     fn process_line(&mut self, line: &str) -> Option<MsgEvent> {
@@ -69,7 +73,9 @@ mod tests {
     #[test]
     fn parses_plain_message() {
         let mut p = SseParser::new();
-        let event = p.push(&sse_chunk("abc", "MacBook", r#"{"version":1}"#, false)).unwrap();
+        let mut events = p.push(&sse_chunk("abc", "MacBook", r#"{"version":1}"#, false));
+        assert_eq!(events.len(), 1);
+        let event = events.remove(0);
         assert_eq!(event.id, "abc");
         assert_eq!(event.device_name, "MacBook");
         assert_eq!(event.raw_message, r#"{"version":1}"#);
@@ -79,7 +85,9 @@ mod tests {
     #[test]
     fn parses_encrypted_message() {
         let mut p = SseParser::new();
-        let event = p.push(&sse_chunk("xyz", "PC", "base64==", true)).unwrap();
+        let mut events = p.push(&sse_chunk("xyz", "PC", "base64==", true));
+        assert_eq!(events.len(), 1);
+        let event = events.remove(0);
         assert!(event.encrypted);
         assert_eq!(event.raw_message, "base64==");
     }
@@ -87,13 +95,13 @@ mod tests {
     #[test]
     fn keepalive_returns_none() {
         let mut p = SseParser::new();
-        assert!(p.push(b": keepalive\n\n").is_none());
+        assert!(p.push(b": keepalive\n\n").is_empty());
     }
 
     #[test]
     fn incomplete_event_returns_none_until_blank_line() {
         let mut p = SseParser::new();
-        assert!(p.push(b"id: 1\n").is_none());
-        assert!(p.push(b"data: {}\n").is_none());
+        assert!(p.push(b"id: 1\n").is_empty());
+        assert!(p.push(b"data: {}\n").is_empty());
     }
 }
