@@ -7,6 +7,7 @@
     "core:default",
     "clipboard-manager:default",
     "notification:default",
-    "autostart:default"
+    "autostart:default",
+    "log:default"
   ]
 }
