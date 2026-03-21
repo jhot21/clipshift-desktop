@@ -80,9 +80,6 @@ impl AppConfig {
             log_level: default_log_level_str(),
         }
     }
-    pub fn resolved_log_level(&self) -> log::LevelFilter {
-        self.log_level.parse().unwrap_or(log::LevelFilter::Info)
-    }
 }
 
 #[cfg(test)]
@@ -138,22 +135,6 @@ mod tests {
         config.save(&path).unwrap();
         let loaded = AppConfig::load(&path).unwrap().unwrap();
         assert_eq!(loaded.log_level, "debug");
-    }
-
-    #[test]
-    fn resolved_log_level_parses_known_levels() {
-        let mut config = AppConfig::new_first_run("Test Device");
-        config.log_level = "debug".into();
-        assert_eq!(config.resolved_log_level(), log::LevelFilter::Debug);
-        config.log_level = "warn".into();
-        assert_eq!(config.resolved_log_level(), log::LevelFilter::Warn);
-    }
-
-    #[test]
-    fn resolved_log_level_falls_back_to_info_for_unknown() {
-        let mut config = AppConfig::new_first_run("Test Device");
-        config.log_level = "nonsense".into();
-        assert_eq!(config.resolved_log_level(), log::LevelFilter::Info);
     }
 
     #[test]

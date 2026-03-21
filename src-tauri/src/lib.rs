@@ -42,15 +42,17 @@ fn config_path_from_env() -> Option<std::path::PathBuf> {
         let base = std::env::var("XDG_DATA_HOME")
             .ok()
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
+            .or_else(|| {
                 std::env::var("HOME")
+                    .ok()
                     .map(|h| std::path::PathBuf::from(h).join(".local/share"))
-                    .unwrap_or_else(|_| std::path::PathBuf::from(".local/share"))
-            });
+            })?;
         return Some(base.join("me.jhot.clipshift/config.toml"));
     }
     #[cfg(target_os = "windows")]
     {
+        // config.toml lives in %APPDATA% (roaming); log files live in %LOCALAPPDATA% (local).
+        // These are distinct locations on Windows.
         let appdata = std::env::var("APPDATA").ok()?;
         return Some(
             std::path::PathBuf::from(appdata).join("me.jhot.clipshift\\config.toml"),
