@@ -2,6 +2,7 @@ pub mod error;
 pub mod clipboard;
 pub mod types;
 pub mod bounded_set;
+pub mod config;
 
 pub fn run() {
     tauri::Builder::default()
