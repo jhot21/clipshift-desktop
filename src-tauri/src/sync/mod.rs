@@ -162,7 +162,6 @@ impl SyncEngine {
         // Write to clipboard
         use tauri_plugin_clipboard_manager::ClipboardExt;
         if let ClipboardContent::Text { data } = &envelope.content {
-            log::debug!("Writing {} chars to clipboard (incoming sync)", data.chars().count());
             log::info!("Inbound sync applied ({} chars)", data.chars().count());
             let _ = self.app.clipboard().write_text(data.clone());
         }
