@@ -6,7 +6,7 @@ use rand::Rng;
 pub fn validate_topic(topic: &str) -> Result<(), String> {
     if topic.is_empty() { return Ok(()); } // empty = no topic configured (allowed)
     if topic.len() > 64 { return Err("Topic must be 64 characters or fewer".into()); }
-    if !topic.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+    if !topic.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
         return Err("Topic may only contain letters, numbers, hyphens, and underscores".into());
     }
     Ok(())
