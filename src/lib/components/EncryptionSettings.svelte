@@ -15,7 +15,7 @@
       await invoke('save_encryption', { enabled, passphrase: enabled ? passphrase : null });
       saved = true; passphrase = ''; confirm = '';
       setTimeout(() => saved = false, 2000);
-    } catch (e: any) { error = e; }
+    } catch (e: any) { error = String(e); }
   }
 </script>
 
