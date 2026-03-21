@@ -9,9 +9,9 @@ use crate::types::{MsgEvent, NtfyPublishPayload};
 use self::sse::SseParser;
 
 pub struct NtfyBackend {
-    pub host: String,
-    pub topic: String,
-    pub auth_token: Option<String>,
+    host: String,
+    topic: String,
+    auth_token: Option<String>,
     client: Client,
 }
 
@@ -60,7 +60,7 @@ impl SyncBackend for NtfyBackend {
         loop {
             match resp.chunk().await {
                 Ok(Some(chunk)) => {
-                    if let Some(event) = parser.push(&chunk) {
+                    for event in parser.push(&chunk) {
                         if tx.send(event).await.is_err() { break; }
                         count += 1;
                     }

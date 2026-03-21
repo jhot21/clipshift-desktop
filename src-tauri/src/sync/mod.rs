@@ -18,21 +18,21 @@ use crate::{
 };
 
 pub struct SyncEngine {
-    pub clip_rx: mpsc::Receiver<ClipEvent>,
-    pub msg_rx: mpsc::Receiver<MsgEvent>,
-    pub status_rx: watch::Receiver<SyncStatus>,
-    pub shutdown: CancellationToken,
-    pub dedup: DedupGuard,
-    pub config: Arc<RwLock<AppConfig>>,
-    pub backend: Arc<dyn SyncBackend>,
-    pub tray: Arc<TrayHandle>,
-    pub notification_batcher: NotificationBatcher,
+    pub(crate) clip_rx: mpsc::Receiver<ClipEvent>,
+    pub(crate) msg_rx: mpsc::Receiver<MsgEvent>,
+    pub(crate) status_rx: watch::Receiver<SyncStatus>,
+    pub(crate) shutdown: CancellationToken,
+    pub(crate) dedup: DedupGuard,
+    pub(crate) config: Arc<RwLock<AppConfig>>,
+    pub(crate) backend: Arc<RwLock<Arc<dyn SyncBackend>>>,
+    pub(crate) tray: Arc<TrayHandle>,
+    pub(crate) notification_batcher: NotificationBatcher,
     /// Session-only pause flag, shared with AppState so toggle_pause can flip it.
-    pub paused: Arc<Mutex<bool>>,
+    pub(crate) paused: Arc<Mutex<bool>>,
     /// Injected at construction — loads passphrase from OS keychain.
-    pub passphrase_fn: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    pub(crate) passphrase_fn: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     /// Used to write received clipboard content.
-    pub app: AppHandle,
+    pub(crate) app: AppHandle,
 }
 
 impl SyncEngine {
@@ -95,7 +95,8 @@ impl SyncEngine {
         };
 
         let payload = NtfyPublishPayload { topic, title: device_name, message, tags, priority: 3 };
-        match self.backend.publish(&payload).await {
+        let backend = self.backend.read().await;
+        match backend.publish(&payload).await {
             Ok(id) => {
                 self.dedup.record_sent(id);
                 // Only update to Connected if not paused — avoids overwriting Paused status

@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, watch, Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    backend::ntfy::NtfyBackend,
+    backend::{ntfy::NtfyBackend, SyncBackend},
     commands::AppState,
     config::AppConfig,
     sync::{dedup::DedupGuard, notification::NotificationBatcher, SyncEngine},
@@ -82,6 +82,10 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         let token = load_secret(&app, "clipshift.ntfy_token");
         Arc::new(NtfyBackend::new(cfg.backend.ntfy.host.clone(), cfg.backend.ntfy.topic.clone(), token))
     };
+    // Shared backend wrapper — updated by save_backend so SyncEngine always publishes
+    // to the current backend without restarting the engine.
+    let backend_shared: Arc<RwLock<Arc<dyn SyncBackend>>> =
+        Arc::new(RwLock::new(Arc::clone(&backend) as Arc<dyn SyncBackend>));
 
     // Passphrase injection closure for SyncEngine
     let app_for_pass = app.clone();
@@ -103,7 +107,7 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         shutdown: shutdown.clone(),
         dedup: DedupGuard::new(),
         config: Arc::clone(&config),
-        backend: Arc::clone(&backend) as Arc<dyn crate::backend::SyncBackend>,
+        backend: Arc::clone(&backend_shared),
         tray: Arc::clone(&tray),
         notification_batcher: batcher,
         paused: Arc::clone(&paused),
@@ -129,6 +133,7 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         shutdown: shutdown.clone(),
         paused: Arc::clone(&paused),
         tray: Arc::clone(&tray),
+        backend: Arc::clone(&backend_shared),
     });
 
     // Spawn engine
