@@ -254,7 +254,7 @@ When `clip_rx` or `msg_rx` returns `None` (sender dropped), the `select!` arm is
 ### Subscribe Path (`handle_msg`)
 
 1. If `msg.encrypted`: base64-decode and decrypt `msg.raw_message` using passphrase from keyring → deserialize `MessageEnvelope`. If not encrypted: deserialize `msg.raw_message` as JSON `MessageEnvelope` directly.
-   - Decrypt/deserialize failure → log, skip, show notification: "Clipboard sync failed — check your passphrase"
+   - Decrypt/deserialize failure → log, skip, show notification: "Clipboard sync failed — check your passphrase". Note: this early return happens before the dedup check, so a wrong-passphrase message from the local device will produce this notification rather than being silently dropped — this is acceptable behavior.
 2. Call `dedup.is_own_message(&msg.id, &envelope.device_id, &our_device_id)` → skip if true
 3. Write `envelope.content` to local clipboard
 4. Feed `NotificationBatcher` with `msg.device_name`
@@ -393,13 +393,14 @@ version(1 byte) || salt(16 bytes) || nonce(24 bytes) || ciphertext
 
 **Passphrase encoding:** The passphrase string is NFKC-normalized and then encoded as UTF-8 bytes before being passed to Argon2id. This ensures consistent key derivation across operating systems regardless of how the OS input method encodes non-ASCII characters. Normalization is performed at the point of use (encrypt/decrypt), not at storage time.
 
-**Encrypt path:**
+**Encrypt path** (input: pre-serialized JSON bytes from `handle_clip` step 5):
 1. NFKC-normalize passphrase → UTF-8 bytes
 2. Generate random salt (16 bytes) and nonce (24 bytes)
 3. Derive 32-byte key: `Argon2id(passphrase_bytes, salt, m=65536, t=3, p=1)`
-4. Serialize `MessageEnvelope` to JSON bytes
-5. Encrypt with XChaCha20-Poly1305
-6. Prepend `version(1) || salt || nonce` → base64-encode → place in ntfy `"message"` field
+4. Encrypt the JSON bytes with XChaCha20-Poly1305
+5. Prepend `version(1) || salt || nonce` → base64-encode → return as the `"message"` string
+
+`encrypt()` takes `&[u8]` (pre-serialized JSON) and returns a `String`. Serialization of `MessageEnvelope` is the caller's responsibility (done in `handle_clip` step 5, before calling encrypt).
 
 **Decrypt path:**
 1. base64-decode the `"message"` field
