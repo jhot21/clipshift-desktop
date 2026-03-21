@@ -1,0 +1,103 @@
+use argon2::{Argon2, Params, Version, Algorithm};
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce, Key, aead::{Aead, KeyInit}};
+use rand::RngCore;
+use unicode_normalization::UnicodeNormalization;
+use crate::error::CryptoError;
+
+const VERSION: u8 = 1;
+const SALT_LEN: usize = 16;
+const NONCE_LEN: usize = 24;
+const HEADER_LEN: usize = 1 + SALT_LEN + NONCE_LEN; // 41
+
+/// Encrypt pre-serialized JSON bytes. Returns base64-encoded blob.
+pub fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<String, CryptoError> {
+    let pass_bytes = nfkc_utf8(passphrase);
+    let mut salt = [0u8; SALT_LEN];
+    let mut nonce_bytes = [0u8; NONCE_LEN];
+    rand::thread_rng().fill_bytes(&mut salt);
+    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    let key = derive_key(&pass_bytes, &salt)?;
+    let cipher = XChaCha20Poly1305::new(&key);
+    let nonce = XNonce::from_slice(&nonce_bytes);
+    let ciphertext = cipher.encrypt(nonce, plaintext).map_err(|_| CryptoError::DecryptionFailed)?;
+    let mut out = Vec::with_capacity(HEADER_LEN + ciphertext.len());
+    out.push(VERSION);
+    out.extend_from_slice(&salt);
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&ciphertext);
+    Ok(BASE64.encode(&out))
+}
+
+/// Decrypt base64-encoded blob. Returns plaintext bytes.
+pub fn decrypt(encoded: &str, passphrase: &str) -> Result<Vec<u8>, CryptoError> {
+    let raw = BASE64.decode(encoded)?;
+    if raw.len() < HEADER_LEN + 1 { return Err(CryptoError::TooShort); }
+    let version = raw[0];
+    if version != VERSION { return Err(CryptoError::UnknownVersion(version)); }
+    let salt = &raw[1..17];
+    let nonce_bytes = &raw[17..41];
+    let ciphertext = &raw[41..];
+    let pass_bytes = nfkc_utf8(passphrase);
+    let key = derive_key(&pass_bytes, salt)?;
+    let cipher = XChaCha20Poly1305::new(&key);
+    let nonce = XNonce::from_slice(nonce_bytes);
+    cipher.decrypt(nonce, ciphertext).map_err(|_| CryptoError::DecryptionFailed)
+}
+
+fn nfkc_utf8(s: &str) -> Vec<u8> {
+    s.nfkc().collect::<String>().into_bytes()
+}
+
+fn derive_key(pass_bytes: &[u8], salt: &[u8]) -> Result<Key, CryptoError> {
+    let params = Params::new(65536, 3, 1, Some(32)).map_err(|_| CryptoError::KdfFailed)?;
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    let mut key_bytes = [0u8; 32];
+    argon2.hash_password_into(pass_bytes, salt, &mut key_bytes).map_err(|_| CryptoError::KdfFailed)?;
+    Ok(Key::from(key_bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip() {
+        let plaintext = b"hello clipboard";
+        let pass = "correct horse battery staple";
+        let enc = encrypt(plaintext, pass).unwrap();
+        let dec = decrypt(&enc, pass).unwrap();
+        assert_eq!(dec, plaintext);
+    }
+
+    #[test]
+    fn wrong_passphrase_fails() {
+        let enc = encrypt(b"secret", "right").unwrap();
+        assert!(matches!(decrypt(&enc, "wrong"), Err(CryptoError::DecryptionFailed)));
+    }
+
+    #[test]
+    fn unknown_version_returns_error() {
+        let enc = encrypt(b"data", "pass").unwrap();
+        let mut raw = BASE64.decode(&enc).unwrap();
+        raw[0] = 99;
+        let bad = BASE64.encode(&raw);
+        assert!(matches!(decrypt(&bad, "pass"), Err(CryptoError::UnknownVersion(99))));
+    }
+
+    #[test]
+    fn nfkc_normalization_cross_platform() {
+        let composed = "caf\u{00e9}";   // é as single codepoint
+        let decomposed = "cafe\u{0301}"; // e + combining accent
+        let enc = encrypt(b"test", composed).unwrap();
+        let dec = decrypt(&enc, decomposed).unwrap();
+        assert_eq!(dec, b"test");
+    }
+
+    #[test]
+    fn each_encrypt_unique_ciphertext() {
+        let e1 = encrypt(b"same", "pass").unwrap();
+        let e2 = encrypt(b"same", "pass").unwrap();
+        assert_ne!(e1, e2);
+    }
+}
