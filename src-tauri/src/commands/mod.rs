@@ -18,6 +18,12 @@ pub fn generate_topic() -> String {
     format!("clipshift-{}", suffix)
 }
 
+/// Temporary stub — full AppState defined in Task 16.
+pub struct AppState {
+    pub paused: tokio::sync::Mutex<bool>,
+    pub tray: std::sync::Arc<crate::tray::TrayHandle>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
