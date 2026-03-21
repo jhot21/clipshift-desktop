@@ -134,10 +134,24 @@ pub fn run() {
 
 async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let config_path = app.path().app_data_dir()?.join("config.toml");
+    log::debug!("App data dir: {:?}", app.path().app_data_dir()?);
 
     let (config, is_first_run) = match AppConfig::load(&config_path)? {
-        Some(cfg) => (cfg, false),
+        Some(cfg) => {
+            log::info!(
+                "ClipSHIFT v{} starting — config loaded from {:?} (log_level={})",
+                env!("CARGO_PKG_VERSION"),
+                config_path,
+                cfg.log_level
+            );
+            (cfg, false)
+        }
         None => {
+            log::info!(
+                "ClipSHIFT v{} starting — first run, creating config at {:?}",
+                env!("CARGO_PKG_VERSION"),
+                config_path
+            );
             let name = hostname::get()
                 .map(|h| h.to_string_lossy().to_string())
                 .unwrap_or_else(|_| "My Device".into());
@@ -146,6 +160,12 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             (cfg, true)
         }
     };
+
+    log::debug!(
+        "Backend config: host={}, topic={}",
+        config.backend.ntfy.host,
+        config.backend.ntfy.topic
+    );
 
     let config = Arc::new(RwLock::new(config));
     let shutdown = CancellationToken::new();
@@ -197,12 +217,14 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
     // Spawn tasks
     clipboard::spawn(app.clone(), clip_tx);
+    log::info!("ClipboardTask spawned");
     let sse_abort = sse_task::spawn(
         Arc::clone(&backend) as Arc<dyn crate::backend::SyncBackend>,
         msg_tx.clone(),
         status_tx.clone(),
         shutdown.clone(),
     );
+    log::info!("SseTask spawned");
 
     // Register AppState
     app.manage(AppState {
@@ -218,6 +240,7 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
     // Spawn engine
     tauri::async_runtime::spawn(engine.run());
+    log::info!("SyncEngine spawned");
 
     // Tray menu event handler
     app.on_menu_event(|app, event| tray::handle_menu_event(app, event.id().as_ref()));
