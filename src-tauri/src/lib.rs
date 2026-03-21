@@ -4,6 +4,7 @@ pub mod types;
 pub mod bounded_set;
 pub mod config;
 pub mod crypto;
+pub mod sync;
 
 pub fn run() {
     tauri::Builder::default()
