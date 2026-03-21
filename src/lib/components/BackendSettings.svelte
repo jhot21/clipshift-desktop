@@ -11,7 +11,7 @@
     try {
       await invoke('save_backend', { host, topic, token: token || null });
       saved = true; setTimeout(() => saved = false, 2000);
-    } catch (e: any) { error = e; }
+    } catch (e: any) { error = String(e); }
   }
   async function generate() { topic = await invoke('cmd_generate_topic'); }
   async function testConn() {

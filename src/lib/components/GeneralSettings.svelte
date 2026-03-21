@@ -11,7 +11,7 @@
     try {
       await invoke('save_general', { deviceName, notificationsEnabled, launchAtLogin });
       saved = true; setTimeout(() => saved = false, 2000);
-    } catch (e: any) { error = e; }
+    } catch (e: any) { error = String(e); }
   }
 </script>
 
