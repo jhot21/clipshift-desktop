@@ -191,13 +191,13 @@ impl DedupGuard {
 
 ### SyncStatus
 
-Drives tray status line. `SseTask` writes connection status (`Connected`, `Disconnected`) to the tray via a `watch::Sender<SyncStatus>` in `AppState`. `SyncEngine` updates the tray directly via `TrayHandle` for publish errors (`Error`) and pause state (`Paused`) — it does not go through the watch channel for these. The watch channel is for SSE connection state only:
+Drives tray status line. `SseTask` writes `Connected`/`Disconnected` via a `watch::Sender<SyncStatus>` in `AppState`. `SyncEngine` updates the tray directly via `TrayHandle` for `Error` and `Paused` — these do not travel through the watch channel. `PartialEq` is required by `watch::Sender` for change detection on the `Connected`/`Disconnected` variants; `Error` and `Paused` never enter the watch channel but derive it for completeness:
 
 ```rust
 #[derive(Clone, PartialEq, Debug)]
 enum SyncStatus {
     Connected,
-    Disconnected,  // SSE lost, retrying — written by SseTask via watch channel
+    Disconnected,  // SSE lost, retrying — written by SseTask via watch::Sender
     Error(String), // publish failed — written by SyncEngine directly to TrayHandle
     Paused,        // session-only — written by SyncEngine directly to TrayHandle
 }
@@ -245,9 +245,9 @@ When `clip_rx` or `msg_rx` returns `None` (sender dropped), the `select!` arm is
 2. Size-check via `content.byte_len()` → if >4096 bytes, drop silently, tray stays `Connected`
 3. Read config (shared read lock)
 4. Build `MessageEnvelope`
-5. Encrypt if enabled (see Encryption section)
-6. Serialize `MessageEnvelope` to JSON string → place in ntfy `"message"` field
-7. Call `backend.publish()`:
+5. Serialize `MessageEnvelope` to a JSON string (`raw_message`)
+6. If encryption enabled: encrypt `raw_message` bytes → base64-encode → use as the `"message"` field in the ntfy payload, add `"encrypted"` tag. Otherwise place `raw_message` directly in the `"message"` field.
+7. Call `backend.publish(ntfy_payload)` — the backend receives an already-serialized (and optionally encrypted) string payload, not a `MessageEnvelope`. See Backend Trait for the updated signature.
    - Error → update tray to `Error`, log, return
    - Success → `dedup.record_sent(returned_id)`, update tray to `Connected`
 
@@ -308,11 +308,21 @@ On each successful SSE event received inside `subscribe()`, the backoff duration
 
 ## Backend Trait
 
+Encryption and serialization of the envelope are done by `SyncEngine` before calling `publish`. The backend receives a fully-prepared payload string and metadata — it is not responsible for serialization or encryption:
+
 ```rust
+struct NtfyPublishPayload {
+    topic: String,
+    title: String,          // device_name
+    message: String,        // pre-serialized JSON envelope, or base64-encrypted blob
+    tags: Vec<String>,      // e.g. ["text"] or ["text", "encrypted"]
+    priority: u8,
+}
+
 #[async_trait]
 pub trait SyncBackend: Send + Sync {
     /// Make one publish attempt. Returns the ntfy message ID on success.
-    async fn publish(&self, envelope: &MessageEnvelope) -> Result<String>;
+    async fn publish(&self, payload: &NtfyPublishPayload) -> Result<String>;
 
     /// Open one SSE connection and stream events to `tx` until disconnected.
     /// Returns when the connection is lost or an unrecoverable error occurs.
