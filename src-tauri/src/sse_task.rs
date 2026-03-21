@@ -25,13 +25,17 @@ pub async fn run(
                     Ok(events_received) => {
                         log::info!("SSE stream ended ({} events), reconnecting in {:?}", events_received, backoff);
                         // If we received at least one event, the connection was healthy — reset backoff
-                        if events_received > 0 { backoff = MIN_BACKOFF; }
+                        if events_received > 0 {
+                            log::debug!("SSE backoff reset (healthy stream)");
+                            backoff = MIN_BACKOFF;
+                        }
                     }
                     Err(e) => {
                         log::warn!("SSE error: {}, reconnecting in {:?}", e, backoff);
                     }
                 }
                 let _ = status_tx.send(SyncStatus::Disconnected);
+                log::debug!("SSE reconnecting in {:?}", backoff);
                 tokio::select! {
                     _ = shutdown.cancelled() => break,
                     _ = sleep(backoff) => {}

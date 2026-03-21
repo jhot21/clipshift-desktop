@@ -12,6 +12,7 @@ const HEADER_LEN: usize = 1 + SALT_LEN + NONCE_LEN; // 41
 
 /// Encrypt pre-serialized JSON bytes. Returns base64-encoded blob.
 pub fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<String, CryptoError> {
+    log::debug!("encrypt called: input_len={}", plaintext.len());
     let pass_bytes = nfkc_utf8(passphrase);
     let mut salt = [0u8; SALT_LEN];
     let mut nonce_bytes = [0u8; NONCE_LEN];
@@ -31,6 +32,7 @@ pub fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<String, CryptoError
 
 /// Decrypt base64-encoded blob. Returns plaintext bytes.
 pub fn decrypt(encoded: &str, passphrase: &str) -> Result<Vec<u8>, CryptoError> {
+    log::debug!("decrypt called: input_len={}", encoded.len());
     let raw = BASE64.decode(encoded)?;
     if raw.len() < HEADER_LEN + 1 { return Err(CryptoError::TooShort); }
     let version = raw[0];
