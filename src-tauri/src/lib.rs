@@ -1,4 +1,5 @@
 pub mod error;
+pub mod clipboard;
 
 pub fn run() {
     tauri::Builder::default()
