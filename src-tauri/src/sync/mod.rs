@@ -52,6 +52,7 @@ impl SyncEngine {
 
     async fn handle_clip(&mut self, event: ClipEvent) {
         let ClipEvent::Changed(content) = event else { return; };
+        log::debug!("Clip event received: {} bytes", content.byte_len());
 
         if *self.paused.lock().await { return; }
         if content.byte_len() > 4096 { return; }
@@ -74,6 +75,7 @@ impl SyncEngine {
         let topic = cfg.backend.ntfy.topic.clone();
         let device_name = cfg.device_name.clone();
         drop(cfg);
+        log::debug!("Publishing envelope (encrypted={})", crypto_enabled);
 
         let (message, tags) = if crypto_enabled {
             match (self.passphrase_fn)() {
@@ -98,6 +100,7 @@ impl SyncEngine {
         let backend = self.backend.read().await;
         match backend.publish(&payload).await {
             Ok(id) => {
+                log::info!("Published successfully (ntfy_id={})", id);
                 self.dedup.record_sent(id);
                 // Only update to Connected if not paused — avoids overwriting Paused status
                 // when a publish completes concurrently with a pause toggle.
@@ -110,6 +113,7 @@ impl SyncEngine {
     }
 
     async fn handle_msg(&mut self, msg: MsgEvent) {
+        log::debug!("Msg event received: id={} encrypted={} data_len={}", msg.id, msg.encrypted, msg.raw_message.len());
         let our_device_id = {
             let cfg = self.config.read().await;
             cfg.device_id.clone()
@@ -150,11 +154,16 @@ impl SyncEngine {
             }
         };
 
-        if self.dedup.is_own_message(&msg.id, &envelope.device_id, &our_device_id) { return; }
+        if self.dedup.is_own_message(&msg.id, &envelope.device_id, &our_device_id) {
+            log::debug!("Inbound dedup hit — skipping own message (id={})", msg.id);
+            return;
+        }
 
         // Write to clipboard
         use tauri_plugin_clipboard_manager::ClipboardExt;
         if let ClipboardContent::Text { data } = &envelope.content {
+            log::debug!("Writing {} chars to clipboard (incoming sync)", data.chars().count());
+            log::info!("Inbound sync applied ({} chars)", data.chars().count());
             let _ = self.app.clipboard().write_text(data.clone());
         }
 
