@@ -13,6 +13,7 @@ pub fn spawn(app: AppHandle, clip_tx: mpsc::Sender<ClipEvent>) {
     let app_clone = app.clone();
     app.listen("clipboard-change", move |_event| {
         if let Ok(text) = app_clone.clipboard().read_text() {
+            log::debug!("Clipboard change detected: {} chars", text.chars().count());
             let content = ClipboardContent::Text { data: text };
             let _ = clip_tx.try_send(ClipEvent::Changed(content));
         }

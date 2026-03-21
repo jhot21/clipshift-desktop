@@ -46,6 +46,7 @@ pub struct AppState {
 
 #[tauri::command]
 pub async fn get_config(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    log::debug!("Command: get_config");
     let cfg = state.config.read().await;
     serde_json::to_value(&*cfg).map_err(|e| e.to_string())
 }
@@ -58,6 +59,7 @@ pub async fn save_general(
     notifications_enabled: bool,
     launch_at_login: bool,
 ) -> Result<(), String> {
+    log::debug!("Command: save_general notifications_enabled={} launch_at_login={}", notifications_enabled, launch_at_login);
     let mut cfg = state.config.write().await;
     cfg.device_name = device_name;
     cfg.notifications_enabled = notifications_enabled;
@@ -76,6 +78,7 @@ pub async fn save_backend(
     topic: String,
     token: Option<String>,
 ) -> Result<(), String> {
+    log::debug!("Command: save_backend host={} topic={}", host, topic);
     validate_topic(&topic)?;
 
     {
@@ -118,6 +121,7 @@ pub async fn save_encryption(
     enabled: bool,
     passphrase: Option<String>,
 ) -> Result<(), String> {
+    log::debug!("Command: save_encryption enabled={}", enabled);
     use tauri_plugin_keyring::KeyringExt;
     if enabled {
         let p = passphrase.ok_or("Passphrase required when encryption is enabled")?;
@@ -133,10 +137,14 @@ pub async fn save_encryption(
 }
 
 #[tauri::command]
-pub async fn cmd_generate_topic() -> String { generate_topic() }
+pub async fn cmd_generate_topic() -> String {
+    log::debug!("Command: generate_topic");
+    generate_topic()
+}
 
 #[tauri::command]
 pub async fn test_connection(host: String, topic: String, token: Option<String>) -> Result<(), String> {
+    log::debug!("Command: test_connection host={} topic={}", host, topic);
     let payload = serde_json::json!({"topic": topic, "title": "ClipSHIFT Test",
         "message": "Connection test", "tags": ["white_check_mark"], "priority": 3});
     let client = reqwest::Client::new();
@@ -152,6 +160,7 @@ pub async fn toggle_pause(state: State<'_, AppState>) -> Result<bool, String> {
     *paused = !*paused;
     let new_state = *paused;
     drop(paused);
+    log::debug!("Command: toggle_pause new_state={}", new_state);
     state.tray.set_status(if new_state { SyncStatus::Paused } else { SyncStatus::Connected });
     Ok(new_state)
 }
