@@ -49,6 +49,7 @@ impl AppConfig {
         if !path.exists() { return Ok(None); }
         let text = std::fs::read_to_string(path)?;
         let config = toml::from_str(&text).map_err(|e| AppError::Config(e.to_string()))?;
+        log::debug!("Config loaded from {:?}", path);
         Ok(Some(config))
     }
     pub fn save(&self, path: &Path) -> Result<(), AppError> {
@@ -66,6 +67,7 @@ impl AppConfig {
         );
         let text = text.replace("log_level = ", &format!("{}log_level = ", log_comment));
         std::fs::write(path, text)?;
+        log::debug!("Config saved to {:?}", path);
         Ok(())
     }
     pub fn new_first_run(device_name: impl Into<String>) -> Self {
