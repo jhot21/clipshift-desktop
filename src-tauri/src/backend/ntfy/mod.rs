@@ -32,8 +32,10 @@ impl NtfyBackend {
 impl SyncBackend for NtfyBackend {
     async fn publish(&self, payload: &NtfyPublishPayload) -> Result<String, AppError> {
         let url = format!("{}/", self.host.trim_end_matches('/'));
+        log::debug!("Publish request: url={}", url);
         let req = self.apply_auth(self.client.post(&url).json(payload));
         let resp = req.send().await.map_err(|e| AppError::Backend(e.to_string()))?;
+        log::debug!("Publish response: status={}", resp.status());
         if !resp.status().is_success() {
             return Err(AppError::Backend(format!("ntfy returned {}", resp.status())));
         }
@@ -50,6 +52,7 @@ impl SyncBackend for NtfyBackend {
             return Ok(0); // no topic configured — exit immediately
         }
         let url = format!("{}/{}/sse", self.host.trim_end_matches('/'), self.topic);
+        log::debug!("Subscribe request: url={}", url);
         let req = self.apply_auth(self.client.get(&url));
         let mut resp = req.send().await.map_err(|e| AppError::Backend(e.to_string()))?;
         if !resp.status().is_success() {

@@ -24,11 +24,93 @@ use crate::{
     types::{ClipEvent, MsgEvent, SyncStatus},
 };
 
+fn parse_log_level_from_str(s: &str) -> log::LevelFilter {
+    s.parse().unwrap_or(log::LevelFilter::Info)
+}
+
+fn config_path_from_env() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").ok()?;
+        return Some(
+            std::path::PathBuf::from(home)
+                .join("Library/Application Support/me.jhot.clipshift/config.toml"),
+        );
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let base = std::env::var("XDG_DATA_HOME")
+            .ok()
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var("HOME")
+                    .ok()
+                    .map(|h| std::path::PathBuf::from(h).join(".local/share"))
+            })?;
+        return Some(base.join("me.jhot.clipshift/config.toml"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // config.toml lives in %APPDATA% (roaming); log files live in %LOCALAPPDATA% (local).
+        // These are distinct locations on Windows.
+        let appdata = std::env::var("APPDATA").ok()?;
+        return Some(
+            std::path::PathBuf::from(appdata).join("me.jhot.clipshift\\config.toml"),
+        );
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+fn read_log_level_from_config() -> log::LevelFilter {
+    let path = match config_path_from_env() {
+        Some(p) => p,
+        None => return log::LevelFilter::Info,
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(_) => return log::LevelFilter::Info,
+    };
+    let value: toml::Value = match toml::from_str(&text) {
+        Ok(v) => v,
+        Err(_) => return log::LevelFilter::Info,
+    };
+    let level_str = value
+        .get("log_level")
+        .and_then(|v| v.as_str())
+        .unwrap_or("info");
+    parse_log_level_from_str(level_str)
+}
+
 pub fn run() {
+    let log_level = read_log_level_from_config();
+
+    let mut log_builder = tauri_plugin_log::Builder::new()
+        .target(tauri_plugin_log::Target::new(
+            tauri_plugin_log::TargetKind::LogDir {
+                file_name: Some("clipshift-desktop".into()),
+            },
+        ))
+        .max_file_size(5_000_000)
+        .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
+        .level(log_level);
+
+    // Only emit to stdout in debug builds
+    #[cfg(debug_assertions)]
+    {
+        log_builder = log_builder.target(tauri_plugin_log::Target::new(
+            tauri_plugin_log::TargetKind::Stdout,
+        ));
+    }
+
     tauri::Builder::default()
+        .plugin(log_builder.build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_keyring::init())
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle().clone();
@@ -54,10 +136,24 @@ pub fn run() {
 
 async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let config_path = app.path().app_data_dir()?.join("config.toml");
+    log::debug!("App data dir: {:?}", app.path().app_data_dir()?);
 
     let (config, is_first_run) = match AppConfig::load(&config_path)? {
-        Some(cfg) => (cfg, false),
+        Some(cfg) => {
+            log::info!(
+                "ClipSHIFT v{} starting — config loaded from {:?} (log_level={})",
+                env!("CARGO_PKG_VERSION"),
+                config_path,
+                cfg.log_level
+            );
+            (cfg, false)
+        }
         None => {
+            log::info!(
+                "ClipSHIFT v{} starting — first run, creating config at {:?}",
+                env!("CARGO_PKG_VERSION"),
+                config_path
+            );
             let name = hostname::get()
                 .map(|h| h.to_string_lossy().to_string())
                 .unwrap_or_else(|_| "My Device".into());
@@ -66,6 +162,12 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             (cfg, true)
         }
     };
+
+    log::debug!(
+        "Backend config: host={}, topic={}",
+        config.backend.ntfy.host,
+        config.backend.ntfy.topic
+    );
 
     let config = Arc::new(RwLock::new(config));
     let shutdown = CancellationToken::new();
@@ -117,12 +219,14 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
     // Spawn tasks
     clipboard::spawn(app.clone(), clip_tx);
+    log::info!("ClipboardTask spawned");
     let sse_abort = sse_task::spawn(
         Arc::clone(&backend) as Arc<dyn crate::backend::SyncBackend>,
         msg_tx.clone(),
         status_tx.clone(),
         shutdown.clone(),
     );
+    log::info!("SseTask spawned");
 
     // Register AppState
     app.manage(AppState {
@@ -138,6 +242,7 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
     // Spawn engine
     tauri::async_runtime::spawn(engine.run());
+    log::info!("SyncEngine spawned");
 
     // Tray menu event handler
     app.on_menu_event(|app, event| tray::handle_menu_event(app, event.id().as_ref()));
@@ -154,4 +259,25 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 fn load_secret(app: &AppHandle, key: &str) -> Option<String> {
     use tauri_plugin_keyring::KeyringExt;
     app.keyring().get_password("clipshift", key).ok().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_log_level_known_values() {
+        assert_eq!(parse_log_level_from_str("debug"), log::LevelFilter::Debug);
+        assert_eq!(parse_log_level_from_str("info"), log::LevelFilter::Info);
+        assert_eq!(parse_log_level_from_str("warn"), log::LevelFilter::Warn);
+        assert_eq!(parse_log_level_from_str("error"), log::LevelFilter::Error);
+        assert_eq!(parse_log_level_from_str("off"), log::LevelFilter::Off);
+        assert_eq!(parse_log_level_from_str("trace"), log::LevelFilter::Trace);
+    }
+
+    #[test]
+    fn parse_log_level_unknown_falls_back_to_info() {
+        assert_eq!(parse_log_level_from_str("verbose"), log::LevelFilter::Info);
+        assert_eq!(parse_log_level_from_str(""), log::LevelFilter::Info);
+    }
 }

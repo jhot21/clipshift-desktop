@@ -52,6 +52,7 @@ impl SseParser {
             .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
             .unwrap_or_default();
         let encrypted = tags.iter().any(|t| t == "encrypted");
+        log::debug!("SSE event parsed: id={} encrypted={} data_len={}", id, encrypted, raw_message.len());
         Some(MsgEvent { id, device_name: title, raw_message, encrypted })
     }
 }

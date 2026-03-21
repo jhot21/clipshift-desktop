@@ -12,9 +12,12 @@ pub struct AppConfig {
     pub backend: BackendConfig,
     #[serde(default)]
     pub crypto: CryptoConfig,
+    #[serde(default = "default_log_level_str")]
+    pub log_level: String,
 }
 
 fn default_true() -> bool { true }
+fn default_log_level_str() -> String { "info".into() }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BackendConfig {
@@ -46,12 +49,25 @@ impl AppConfig {
         if !path.exists() { return Ok(None); }
         let text = std::fs::read_to_string(path)?;
         let config = toml::from_str(&text).map_err(|e| AppError::Config(e.to_string()))?;
+        log::debug!("Config loaded from {:?}", path);
         Ok(Some(config))
     }
     pub fn save(&self, path: &Path) -> Result<(), AppError> {
         if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
         let text = toml::to_string_pretty(self).map_err(|e| AppError::Config(e.to_string()))?;
+        let log_comment = concat!(
+            "# Log level: off, error, warn, info, debug, trace (default: info)\n",
+            "# To troubleshoot issues: set to \"debug\", restart the app, reproduce the issue,\n",
+            "# then share the log file with support. Changing this requires a restart.\n",
+            "#\n",
+            "# Log files are written to:\n",
+            "#   macOS:   ~/Library/Logs/me.jhot.clipshift/\n",
+            "#   Windows: %LOCALAPPDATA%\\me.jhot.clipshift\\logs\\\n",
+            "#   Linux:   ~/.local/share/me.jhot.clipshift/logs/\n",
+        );
+        let text = text.replace("log_level = ", &format!("{}log_level = ", log_comment));
         std::fs::write(path, text)?;
+        log::debug!("Config saved to {:?}", path);
         Ok(())
     }
     pub fn new_first_run(device_name: impl Into<String>) -> Self {
@@ -61,6 +77,7 @@ impl AppConfig {
             notifications_enabled: true,
             backend: BackendConfig::default(),
             crypto: CryptoConfig::default(),
+            log_level: default_log_level_str(),
         }
     }
 }
@@ -96,5 +113,38 @@ mod tests {
         let c2 = AppConfig::new_first_run("Dev");
         assert_ne!(c1.device_id, c2.device_id);
         assert_eq!(c1.device_id.len(), 36); // UUID v4 format
+    }
+
+    #[test]
+    fn log_level_defaults_to_info_on_round_trip() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let config = AppConfig::new_first_run("Test Device");
+        assert_eq!(config.log_level, "info");
+        config.save(&path).unwrap();
+        let loaded = AppConfig::load(&path).unwrap().unwrap();
+        assert_eq!(loaded.log_level, "info");
+    }
+
+    #[test]
+    fn log_level_custom_value_round_trips() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut config = AppConfig::new_first_run("Test Device");
+        config.log_level = "debug".into();
+        config.save(&path).unwrap();
+        let loaded = AppConfig::load(&path).unwrap().unwrap();
+        assert_eq!(loaded.log_level, "debug");
+    }
+
+    #[test]
+    fn save_includes_log_level_comment() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let config = AppConfig::new_first_run("Test Device");
+        config.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# Log level:"));
+        assert!(text.contains("me.jhot.clipshift"));
     }
 }
