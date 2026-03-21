@@ -8,6 +8,7 @@ pub mod sync;
 pub mod backend;
 pub mod commands;
 pub mod tray;
+pub mod sse_task;
 
 pub fn run() {
     tauri::Builder::default()
