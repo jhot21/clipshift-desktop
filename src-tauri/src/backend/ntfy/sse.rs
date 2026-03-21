@@ -31,9 +31,16 @@ impl SseParser {
     }
 
     fn flush(&mut self) -> Option<MsgEvent> {
-        let id = self.pending_id.take()?;
         let data = self.pending_data.take()?;
         let json: serde_json::Value = serde_json::from_str(&data).ok()?;
+        // Skip non-message events (e.g. "open" keepalives)
+        if json["event"].as_str().unwrap_or("message") != "message" {
+            self.pending_id = None;
+            return None;
+        }
+        // Prefer SSE-level id: field; fall back to id inside the JSON payload
+        let id = self.pending_id.take()
+            .or_else(|| json["id"].as_str().map(String::from))?;
         let title = json["title"].as_str()?.to_string();
         let raw_message = json["message"].as_str()?.to_string();
         let tags: Vec<String> = json["tags"]
