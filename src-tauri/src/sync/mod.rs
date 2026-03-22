@@ -50,7 +50,7 @@ impl SyncEngine {
     }
 
     async fn handle_clip(&mut self, event: ClipEvent) {
-        let ClipEvent::Changed(content) = event else { return; };
+        let ClipEvent::Changed(content) = event;
         log::debug!("Clip event received: {} bytes", content.byte_len());
 
         if *self.paused.lock().await { return; }
@@ -59,10 +59,7 @@ impl SyncEngine {
         let cfg = self.config.read().await;
         if cfg.backend.ntfy.topic.is_empty() { return; }
 
-        let ClipboardContent::Text { data: text } = &content else {
-            log::debug!("Skipping non-text clipboard content");
-            return;
-        };
+        let ClipboardContent::Text { data: text } = &content;
 
         let crypto_enabled = cfg.crypto.enabled;
         let device_id = cfg.device_id.clone();
