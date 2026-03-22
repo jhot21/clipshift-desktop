@@ -113,13 +113,17 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_notification::init())
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
-                #[cfg(target_os = "macos")]
-                let _ = window.app_handle().set_activation_policy(
-                    tauri::ActivationPolicy::Accessory,
-                );
+            if window.label() == "settings" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    if let Err(e) = window.hide() {
+                        log::warn!("Failed to hide settings window: {e}");
+                    }
+                    #[cfg(target_os = "macos")]
+                    let _ = window.app_handle().set_activation_policy(
+                        tauri::ActivationPolicy::Accessory,
+                    );
+                }
             }
         })
         .setup(|app| {
@@ -147,6 +151,12 @@ pub fn run() {
 async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let config_path = app.path().app_data_dir()?.join("config.toml");
     log::debug!("App data dir: {:?}", app.path().app_data_dir()?);
+
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::ActivationPolicy;
+        let _ = app.set_activation_policy(ActivationPolicy::Accessory);
+    }
 
     let (config, is_first_run) = match AppConfig::load(&config_path)? {
         Some(cfg) => {
