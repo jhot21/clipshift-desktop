@@ -6,7 +6,7 @@ use reqwest::Client;
 use crate::backend::SyncBackend;
 use crate::error::AppError;
 use crate::types::{MsgEvent, NtfyPublishPayload};
-use self::sse::SseParser;
+use self::sse::JsonStreamParser;
 
 pub struct NtfyBackend {
     host: String,
@@ -58,12 +58,18 @@ impl SyncBackend for NtfyBackend {
         if !resp.status().is_success() {
             return Err(AppError::Backend(format!("ntfy SSE returned {}", resp.status())));
         }
-        let mut parser = SseParser::new();
+        let mut parser = JsonStreamParser::new();
         let mut count = 0usize;
         loop {
             match resp.chunk().await {
                 Ok(Some(chunk)) => {
-                    for event in parser.push(&chunk) {
+                    for inbound in parser.push(&chunk) {
+                        let event = MsgEvent {
+                            id: inbound.id,
+                            device_name: inbound.device_name,
+                            raw_message: inbound.content,
+                            encrypted: inbound.encrypted,
+                        };
                         if tx.send(event).await.is_err() { break; }
                         count += 1;
                     }
