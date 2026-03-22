@@ -279,6 +279,23 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let tray_clone = Arc::clone(&tray);
     app.listen("tray-open-settings", move |_| tray_clone.open_settings());
 
+    // Poll system theme every 2 seconds and swap tray icon on change.
+    // dark-light v2 has no subscription API, so polling is used.
+    // Note: dark_light::detect() on Linux may block up to 25ms per call (D-Bus timeout);
+    // the 2-second interval makes this negligible.
+    let tray_for_theme = Arc::clone(&tray);
+    std::thread::spawn(move || {
+        let mut previous_mode = dark_light::detect().unwrap_or(dark_light::Mode::Unspecified);
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let mode = dark_light::detect().unwrap_or(dark_light::Mode::Unspecified);
+            if mode != previous_mode {
+                tray_for_theme.set_theme(mode);
+                previous_mode = mode;
+            }
+        }
+    });
+
     if is_first_run { tray.open_settings(); }
 
     Ok(())
