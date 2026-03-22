@@ -21,7 +21,7 @@ use crate::{
     config::AppConfig,
     sync::{dedup::DedupGuard, notification::NotificationBatcher, SyncEngine},
     tray::TrayHandle,
-    types::{ClipEvent, MsgEvent, SyncStatus},
+    types::{ClipEvent, InboundMessage, SyncStatus},
 };
 
 fn parse_log_level_from_str(s: &str) -> log::LevelFilter {
@@ -173,7 +173,7 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = CancellationToken::new();
     let paused = Arc::new(Mutex::new(false));
     let (clip_tx, clip_rx) = mpsc::channel::<ClipEvent>(64);
-    let (msg_tx, msg_rx) = mpsc::channel::<MsgEvent>(64);
+    let (msg_tx, msg_rx) = mpsc::channel::<InboundMessage>(64);
     let (status_tx, status_rx) = watch::channel(SyncStatus::Disconnected);
 
     let tray = Arc::new(TrayHandle::build(&app)?);

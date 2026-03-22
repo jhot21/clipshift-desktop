@@ -27,14 +27,14 @@ use crate::{
     config::AppConfig,
     error::AppError,
     tray::TrayHandle,
-    types::{MsgEvent, SyncStatus},
+    types::{InboundMessage, SyncStatus},
 };
 
 pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
     pub sse_abort: Mutex<Option<tokio::task::AbortHandle>>,
     pub status_tx: watch::Sender<SyncStatus>,
-    pub msg_tx: mpsc::Sender<MsgEvent>,
+    pub msg_tx: mpsc::Sender<InboundMessage>,
     pub shutdown: CancellationToken,
     /// Session-only pause flag — shared with SyncEngine.
     pub paused: Arc<Mutex<bool>>,
