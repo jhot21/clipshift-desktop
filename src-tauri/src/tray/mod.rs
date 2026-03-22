@@ -1,23 +1,52 @@
-use tauri::{AppHandle, Manager, menu::{Menu, MenuItem, PredefinedMenuItem}, tray::{TrayIcon, TrayIconBuilder}};
+use tauri::{AppHandle, Manager, image::Image, menu::{Menu, MenuItem, PredefinedMenuItem}, tray::{TrayIcon, TrayIconBuilder}};
 use crate::types::SyncStatus;
 
 pub struct TrayHandle {
     tray: TrayIcon,
     app: AppHandle,
+    icon_dark: Image<'static>,
+    icon_light: Image<'static>,
 }
 
 impl TrayHandle {
     pub fn build(app: &AppHandle) -> tauri::Result<Self> {
+        // Load icons at startup — include_bytes! embeds them in the binary.
+        // Image::from_bytes decodes the PNG and returns Image<'static> (owned pixels).
+        // Note: dark icon = black on transparent (for light taskbars)
+        //       light icon = white on transparent (for dark taskbars)
+        let icon_dark = Image::from_bytes(include_bytes!("../../icons/tray-dark.png"))?;
+        let icon_light = Image::from_bytes(include_bytes!("../../icons/tray-light.png"))?;
+
+        // Detect system theme to set the initial icon.
+        // Mode::Unspecified (indeterminate, some Linux configs) falls back to dark icon.
+        let mode = dark_light::detect().unwrap_or(dark_light::Mode::Unspecified);
+        let initial_icon = match mode {
+            dark_light::Mode::Dark => icon_light.clone(),
+            _ => icon_dark.clone(),
+        };
+
         let open = MenuItem::with_id(app, "open", "Open Settings", true, None::<&str>)?;
         let pause = MenuItem::with_id(app, "pause", "Pause Sync", true, None::<&str>)?;
         let sep = PredefinedMenuItem::separator(app)?;
         let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
         let menu = Menu::with_items(app, &[&open, &pause, &sep, &quit])?;
         let tray = TrayIconBuilder::with_id("main")
+            .icon(initial_icon)
             .menu(&menu)
             .tooltip("ClipSHIFT — Disconnected")
             .build(app)?;
-        Ok(Self { tray, app: app.clone() })
+        Ok(Self { tray, app: app.clone(), icon_dark, icon_light })
+    }
+
+    /// Swap tray icon to match the current system theme.
+    /// Call this whenever the system appearance changes.
+    /// Mode::Unspecified falls back to the dark (black) icon.
+    pub fn set_theme(&self, mode: dark_light::Mode) {
+        let icon = match mode {
+            dark_light::Mode::Dark => self.icon_light.clone(),
+            _ => self.icon_dark.clone(),
+        };
+        let _ = self.tray.set_icon(Some(icon));
     }
 
     pub fn set_status(&self, status: SyncStatus) {
@@ -67,9 +96,9 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
     match event_id {
         "open" => { let _ = app.emit("tray-open-settings", ()); }
         "pause" => {
+            let app = app.clone();
             // Route through AppState to ensure tray status is updated in sync with the pause flip.
             // Using the same path as the toggle_pause Tauri command avoids duplicate logic.
-            let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 use crate::commands::AppState;
                 let state = app.state::<AppState>();
