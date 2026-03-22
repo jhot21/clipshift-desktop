@@ -1,108 +1,250 @@
-use crate::types::MsgEvent;
+use crate::types::InboundMessage;
 
-/// Parses a raw SSE byte stream into MsgEvent values.
-/// Accumulates lines between blank-line event boundaries.
-pub struct SseParser {
-    pending_id: Option<String>,
-    pending_data: Option<String>,
+/// Parses a raw JSON stream into InboundMessage values.
+/// Handles line-buffering and produces parsed messages with all metadata tags.
+pub struct JsonStreamParser {
+    buffer: String,
 }
 
-impl SseParser {
-    pub fn new() -> Self { Self { pending_id: None, pending_data: None } }
+impl JsonStreamParser {
+    pub fn new() -> Self { Self { buffer: String::new() } }
 
-    pub fn push(&mut self, chunk: &[u8]) -> Vec<MsgEvent> {
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<InboundMessage> {
         let text = match std::str::from_utf8(chunk) {
             Ok(t) => t,
             Err(_) => return vec![],
         };
+        self.buffer.push_str(text);
         let mut events = Vec::new();
-        for line in text.lines() {
-            if let Some(event) = self.process_line(line.trim_end_matches('\r')) {
+        while let Some(newline_pos) = self.buffer.find('\n') {
+            let line = self.buffer[..newline_pos].trim_end_matches('\r').to_string();
+            self.buffer.drain(..=newline_pos);
+            if let Some(event) = parse_line(&line) {
                 events.push(event);
             }
         }
         events
     }
-
-    fn process_line(&mut self, line: &str) -> Option<MsgEvent> {
-        if line.is_empty() { return self.flush(); }
-        if let Some(id) = line.strip_prefix("id:") {
-            self.pending_id = Some(id.trim().to_string());
-        } else if let Some(data) = line.strip_prefix("data:") {
-            self.pending_data = Some(data.trim().to_string());
-        }
-        None
-    }
-
-    fn flush(&mut self) -> Option<MsgEvent> {
-        let data = self.pending_data.take()?;
-        let json: serde_json::Value = serde_json::from_str(&data).ok()?;
-        // Skip non-message events (e.g. "open" keepalives)
-        if json["event"].as_str().unwrap_or("message") != "message" {
-            self.pending_id = None;
-            return None;
-        }
-        // Prefer SSE-level id: field; fall back to id inside the JSON payload
-        let id = self.pending_id.take()
-            .or_else(|| json["id"].as_str().map(String::from))?;
-        let title = json["title"].as_str()?.to_string();
-        let raw_message = json["message"].as_str()?.to_string();
-        let tags: Vec<String> = json["tags"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-            .unwrap_or_default();
-        let encrypted = tags.iter().any(|t| t == "encrypted");
-        log::debug!("SSE event parsed: id={} encrypted={} data_len={}", id, encrypted, raw_message.len());
-        Some(MsgEvent { id, device_name: title, raw_message, encrypted })
-    }
 }
 
-impl Default for SseParser {
+impl Default for JsonStreamParser {
     fn default() -> Self { Self::new() }
+}
+
+fn parse_line(line: &str) -> Option<InboundMessage> {
+    let json: serde_json::Value = serde_json::from_str(line).ok()?;
+    let event_type = json["event"].as_str().unwrap_or("message");
+    if event_type != "message" {
+        log::debug!("Skipping {} event", event_type);
+        return None;
+    }
+    let id = json["id"].as_str().map(String::from)?;
+    let device_name = match json["title"].as_str() {
+        Some(t) => t.to_string(),
+        None => { log::debug!("Skipping message id={} (no title)", id); return None; }
+    };
+    let content = match json["message"].as_str().filter(|s| !s.is_empty()) {
+        Some(m) => m.to_string(),
+        None => { log::debug!("Skipping message id={} (empty message)", id); return None; }
+    };
+
+    let tags: Vec<String> = json["tags"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+
+    let mut device_id: Option<String> = None;
+    let mut timestamp: Option<i64> = None;
+    let mut version: Option<u8> = None;
+    let mut content_type: Option<String> = None;
+    let mut encrypted = false;
+
+    for tag in &tags {
+        if tag == "encrypted" {
+            encrypted = true;
+        } else if let Some(v) = tag.strip_prefix("did:") {
+            device_id = Some(v.to_string());
+        } else if let Some(v) = tag.strip_prefix("ts:") {
+            timestamp = v.parse::<i64>().ok();
+        } else if let Some(v) = tag.strip_prefix("v:") {
+            version = v.parse::<u8>().ok();
+        } else if let Some(v) = tag.strip_prefix("type:") {
+            content_type = Some(v.to_string());
+        }
+    }
+
+    log::debug!("Parsed inbound: id={} encrypted={} device_id={:?} content_len={}",
+        id, encrypted, device_id, content.len());
+
+    Some(InboundMessage { id, device_name, device_id, timestamp, version, content_type, content, encrypted })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sse_chunk(id: &str, title: &str, message: &str, encrypted: bool) -> Vec<u8> {
-        let tags = if encrypted { vec!["text", "encrypted"] } else { vec!["text"] };
-        let data = serde_json::json!({"title": title, "message": message, "tags": tags});
-        format!("event: message\nid: {}\ndata: {}\n\n", id, data).into_bytes()
+    /// Build a complete ntfy JSON line with all tags.
+    fn full_json_line(
+        id: &str,
+        title: &str,
+        message: &str,
+        device_id: &str,
+        timestamp: i64,
+        version: u8,
+        content_type: &str,
+        encrypted: bool,
+    ) -> Vec<u8> {
+        let mut tags = vec![
+            format!("v:{}", version),
+            format!("did:{}", device_id),
+            format!("type:{}", content_type),
+            format!("ts:{}", timestamp),
+        ];
+        if encrypted { tags.push("encrypted".into()); }
+        let line = serde_json::json!({
+            "id": id, "event": "message", "topic": "test",
+            "title": title, "message": message, "tags": tags
+        });
+        format!("{}\n", line).into_bytes()
+    }
+
+    /// Minimal line with no tags.
+    fn minimal_json_line(id: &str, title: &str, message: &str) -> Vec<u8> {
+        let line = serde_json::json!({
+            "id": id, "event": "message", "topic": "test",
+            "title": title, "message": message, "tags": []
+        });
+        format!("{}\n", line).into_bytes()
     }
 
     #[test]
-    fn parses_plain_message() {
-        let mut p = SseParser::new();
-        let mut events = p.push(&sse_chunk("abc", "MacBook", r#"{"version":1}"#, false));
+    fn parses_plain_message_with_all_tags() {
+        let mut p = JsonStreamParser::new();
+        let bytes = full_json_line("abc", "MacBook", "hello world",
+            "550e8400-e29b-41d4-a716-446655440000", 1711065600000, 1, "text", false);
+        let mut events = p.push(&bytes);
         assert_eq!(events.len(), 1);
-        let event = events.remove(0);
-        assert_eq!(event.id, "abc");
-        assert_eq!(event.device_name, "MacBook");
-        assert_eq!(event.raw_message, r#"{"version":1}"#);
-        assert!(!event.encrypted);
+        let e = events.remove(0);
+        assert_eq!(e.id, "abc");
+        assert_eq!(e.device_name, "MacBook");
+        assert_eq!(e.content, "hello world");
+        assert!(!e.encrypted);
+        assert_eq!(e.device_id.as_deref(), Some("550e8400-e29b-41d4-a716-446655440000"));
+        assert_eq!(e.timestamp, Some(1711065600000));
+        assert_eq!(e.version, Some(1));
+        assert_eq!(e.content_type.as_deref(), Some("text"));
     }
 
     #[test]
     fn parses_encrypted_message() {
-        let mut p = SseParser::new();
-        let mut events = p.push(&sse_chunk("xyz", "PC", "base64==", true));
+        let mut p = JsonStreamParser::new();
+        let bytes = full_json_line("xyz", "PC", "dGVzdA==",
+            "uuid-2", 1711065600001, 1, "text", true);
+        let mut events = p.push(&bytes);
         assert_eq!(events.len(), 1);
-        let event = events.remove(0);
-        assert!(event.encrypted);
-        assert_eq!(event.raw_message, "base64==");
+        let e = events.remove(0);
+        assert_eq!(e.content, "dGVzdA==");
+        assert!(e.encrypted);
+        assert_eq!(e.device_id.as_deref(), Some("uuid-2"));
     }
 
     #[test]
-    fn keepalive_returns_none() {
-        let mut p = SseParser::new();
-        assert!(p.push(b": keepalive\n\n").is_empty());
+    fn did_tag_extracts_device_id() {
+        let mut p = JsonStreamParser::new();
+        let bytes = full_json_line("id1", "Dev", "hi", "my-device-uuid", 0, 1, "text", false);
+        let e = p.push(&bytes).remove(0);
+        assert_eq!(e.device_id.as_deref(), Some("my-device-uuid"));
     }
 
     #[test]
-    fn incomplete_event_returns_none_until_blank_line() {
-        let mut p = SseParser::new();
-        assert!(p.push(b"id: 1\n").is_empty());
-        assert!(p.push(b"data: {}\n").is_empty());
+    fn ts_tag_extracts_timestamp() {
+        let mut p = JsonStreamParser::new();
+        let bytes = full_json_line("id1", "Dev", "hi", "uuid", 9876543210, 1, "text", false);
+        let e = p.push(&bytes).remove(0);
+        assert_eq!(e.timestamp, Some(9876543210));
+    }
+
+    #[test]
+    fn v_tag_extracts_version() {
+        let mut p = JsonStreamParser::new();
+        let bytes = full_json_line("id1", "Dev", "hi", "uuid", 0, 1, "text", false);
+        let e = p.push(&bytes).remove(0);
+        assert_eq!(e.version, Some(1));
+    }
+
+    #[test]
+    fn type_tag_extracts_content_type() {
+        let mut p = JsonStreamParser::new();
+        let bytes = full_json_line("id1", "Dev", "hi", "uuid", 0, 1, "text", false);
+        let e = p.push(&bytes).remove(0);
+        assert_eq!(e.content_type.as_deref(), Some("text"));
+    }
+
+    #[test]
+    fn encrypted_tag_sets_encrypted_flag() {
+        let mut p = JsonStreamParser::new();
+        let bytes = full_json_line("id1", "Dev", "blob", "uuid", 0, 1, "text", true);
+        let e = p.push(&bytes).remove(0);
+        assert!(e.encrypted);
+    }
+
+    #[test]
+    fn missing_tags_produces_none_fields() {
+        let mut p = JsonStreamParser::new();
+        let bytes = minimal_json_line("id1", "Dev", "hello");
+        let e = p.push(&bytes).remove(0);
+        assert!(e.device_id.is_none());
+        assert!(e.timestamp.is_none());
+        assert!(e.version.is_none());
+        assert!(e.content_type.is_none());
+        assert!(!e.encrypted);
+    }
+
+    #[test]
+    fn missing_id_skipped() {
+        let mut p = JsonStreamParser::new();
+        let line = serde_json::json!({
+            "event": "message", "topic": "test",
+            "title": "Dev", "message": "hi", "tags": []
+        });
+        let bytes = format!("{}\n", line).into_bytes();
+        assert!(p.push(&bytes).is_empty());
+    }
+
+    #[test]
+    fn missing_title_skipped() {
+        let mut p = JsonStreamParser::new();
+        let line = serde_json::json!({
+            "id": "id1", "event": "message", "topic": "test",
+            "message": "hi", "tags": []
+        });
+        let bytes = format!("{}\n", line).into_bytes();
+        assert!(p.push(&bytes).is_empty());
+    }
+
+    #[test]
+    fn empty_message_skipped() {
+        let mut p = JsonStreamParser::new();
+        let bytes = minimal_json_line("id1", "Dev", "");
+        assert!(p.push(&bytes).is_empty());
+    }
+
+    #[test]
+    fn keepalive_skipped() {
+        let mut p = JsonStreamParser::new();
+        let line = br#"{"id":"k1","event":"keepalive","topic":"test"}"#;
+        let bytes = format!("{}\n", std::str::from_utf8(line).unwrap()).into_bytes();
+        assert!(p.push(&bytes).is_empty());
+    }
+
+    #[test]
+    fn incomplete_line_buffered_until_newline() {
+        let mut p = JsonStreamParser::new();
+        let full = full_json_line("abc", "MacBook", "hello", "uuid", 0, 1, "text", false);
+        let (a, b) = full.split_at(full.len() / 2);
+        assert!(p.push(a).is_empty());
+        let events = p.push(b);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].content, "hello");
     }
 }
