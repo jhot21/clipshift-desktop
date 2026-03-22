@@ -1,4 +1,3 @@
-use serde::{Deserialize, Serialize};
 use crate::clipboard::content::ClipboardContent;
 
 /// Internal: ClipboardTask → SyncEngine.

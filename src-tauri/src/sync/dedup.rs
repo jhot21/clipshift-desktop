@@ -36,6 +36,12 @@ impl DedupGuard {
     }
 }
 
+impl Default for DedupGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
