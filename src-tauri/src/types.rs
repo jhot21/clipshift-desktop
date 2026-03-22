@@ -19,6 +19,31 @@ pub struct MessageEnvelope {
     pub timestamp: i64,
 }
 
+/// Backend-agnostic inbound message — produced by a backend after parsing, consumed by SyncEngine.
+#[derive(Debug)]
+pub struct InboundMessage {
+    pub id: String,
+    pub device_name: String,
+    pub device_id: Option<String>,
+    pub timestamp: Option<i64>,
+    pub version: Option<u8>,
+    pub content_type: Option<String>,
+    pub content: String,
+    pub encrypted: bool,
+}
+
+/// Backend-agnostic outbound message — produced by SyncEngine, consumed by a backend's publish.
+#[derive(Debug)]
+pub struct OutboundMessage {
+    pub device_name: String,
+    pub device_id: String,
+    pub content_type: String,
+    pub content: String,
+    pub encrypted: bool,
+    pub timestamp: i64,
+    pub version: u8,
+}
+
 /// Internal: SseTask → SyncEngine.
 /// SseTask passes raw_message through without deserializing.
 /// Deserialization and decryption happen in SyncEngine::handle_msg.
@@ -68,5 +93,62 @@ mod tests {
         assert_eq!(decoded.version, 1);
         assert_eq!(decoded.device_id, "test-uuid");
         assert!(matches!(decoded.content, ClipboardContent::Text { data } if data == "hello"));
+    }
+
+    #[test]
+    fn inbound_message_fields() {
+        let msg = InboundMessage {
+            id: "abc".into(),
+            device_name: "MacBook".into(),
+            device_id: Some("uuid-1".into()),
+            timestamp: Some(1711065600000),
+            version: Some(1),
+            content_type: Some("text".into()),
+            content: "hello".into(),
+            encrypted: false,
+        };
+        assert_eq!(msg.id, "abc");
+        assert_eq!(msg.device_name, "MacBook");
+        assert_eq!(msg.device_id.as_deref(), Some("uuid-1"));
+        assert_eq!(msg.timestamp, Some(1711065600000));
+        assert_eq!(msg.version, Some(1));
+        assert_eq!(msg.content_type.as_deref(), Some("text"));
+        assert_eq!(msg.content, "hello");
+        assert!(!msg.encrypted);
+    }
+
+    #[test]
+    fn inbound_message_optional_fields_none() {
+        let msg = InboundMessage {
+            id: "x".into(),
+            device_name: "PC".into(),
+            device_id: None,
+            timestamp: None,
+            version: None,
+            content_type: None,
+            content: "hi".into(),
+            encrypted: true,
+        };
+        assert!(msg.device_id.is_none());
+        assert!(msg.timestamp.is_none());
+        assert!(msg.version.is_none());
+        assert!(msg.content_type.is_none());
+        assert!(msg.encrypted);
+    }
+
+    #[test]
+    fn outbound_message_fields() {
+        let msg = OutboundMessage {
+            device_name: "MacBook".into(),
+            device_id: "uuid-1".into(),
+            content_type: "text".into(),
+            content: "hello".into(),
+            encrypted: false,
+            timestamp: 1711065600000,
+            version: 1,
+        };
+        assert_eq!(msg.device_name, "MacBook");
+        assert_eq!(msg.version, 1);
+        assert_eq!(msg.content_type, "text");
     }
 }
