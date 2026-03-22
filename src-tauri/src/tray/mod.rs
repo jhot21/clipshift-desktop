@@ -39,14 +39,24 @@ impl TrayHandle {
     }
 
     pub fn open_settings(&self) {
+        // Promote to Regular so the Dock icon appears before the window is visible.
+        // The close handler in lib.rs restores Accessory when the window is dismissed.
+        #[cfg(target_os = "macos")]
+        if let Err(e) = self.app.set_activation_policy(tauri::ActivationPolicy::Regular) {
+            log::warn!("Failed to set activation policy: {e}");
+        }
+
         if let Some(w) = self.app.get_webview_window("settings") {
             let _ = w.show();
             let _ = w.set_focus();
         } else {
-            let _ = tauri::WebviewWindowBuilder::new(
+            if let Ok(w) = tauri::WebviewWindowBuilder::new(
                 &self.app, "settings", tauri::WebviewUrl::App("index.html".into()),
             )
-            .title("ClipSHIFT Settings").inner_size(480.0, 620.0).resizable(false).build();
+            .title("ClipSHIFT Settings").inner_size(480.0, 620.0).resizable(false).build()
+            {
+                let _ = w.set_focus();
+            }
         }
     }
 }
