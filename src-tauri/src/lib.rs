@@ -24,6 +24,8 @@ use crate::{
     types::{ClipEvent, InboundMessage, SyncStatus},
 };
 
+const SETTINGS_WINDOW_LABEL: &str = "settings";
+
 fn parse_log_level_from_str(s: &str) -> log::LevelFilter {
     s.parse().unwrap_or(log::LevelFilter::Info)
 }
@@ -113,20 +115,30 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_notification::init())
         .on_window_event(|window, event| {
-            if window.label() == "settings" {
+            if window.label() == SETTINGS_WINDOW_LABEL {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     if let Err(e) = window.hide() {
                         log::warn!("Failed to hide settings window: {e}");
                     }
+                    // Restore Accessory policy so the Dock icon disappears;
+                    // open_settings() promotes to Regular when the window is shown.
                     #[cfg(target_os = "macos")]
-                    let _ = window.app_handle().set_activation_policy(
+                    if let Err(e) = window.app_handle().set_activation_policy(
                         tauri::ActivationPolicy::Accessory,
-                    );
+                    ) {
+                        log::warn!("Failed to set activation policy: {e}");
+                    }
                 }
             }
         })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::ActivationPolicy;
+                let _ = app.set_activation_policy(ActivationPolicy::Accessory);
+            }
+
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = setup(handle).await {
@@ -151,12 +163,6 @@ pub fn run() {
 async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let config_path = app.path().app_data_dir()?.join("config.toml");
     log::debug!("App data dir: {:?}", app.path().app_data_dir()?);
-
-    #[cfg(target_os = "macos")]
-    {
-        use tauri::ActivationPolicy;
-        let _ = app.set_activation_policy(ActivationPolicy::Accessory);
-    }
 
     let (config, is_first_run) = match AppConfig::load(&config_path)? {
         Some(cfg) => {
