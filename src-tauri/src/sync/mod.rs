@@ -32,6 +32,8 @@ pub struct SyncEngine {
     pub(crate) passphrase_fn: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     /// Used to write received clipboard content.
     pub(crate) app: AppHandle,
+    /// Tracks the last value written by inbound sync so the clipboard poller can skip it.
+    pub(crate) last_written: Arc<Mutex<String>>,
 }
 
 impl SyncEngine {
@@ -173,7 +175,8 @@ impl SyncEngine {
         // 5. Write clipboard
         use tauri_plugin_clipboard_manager::ClipboardExt;
         log::info!("Inbound sync applied ({} chars)", text.chars().count());
-        let _ = self.app.clipboard().write_text(text);
+        let _ = self.app.clipboard().write_text(text.clone());
+        *self.last_written.lock().await = text;
 
         // 6. Notify
         self.notification_batcher.feed(msg.device_name).await;

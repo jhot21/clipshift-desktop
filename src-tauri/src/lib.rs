@@ -24,7 +24,7 @@ use crate::{
     types::{ClipEvent, InboundMessage, SyncStatus},
 };
 
-const SETTINGS_WINDOW_LABEL: &str = "settings";
+pub(crate) const SETTINGS_WINDOW_LABEL: &str = "settings";
 
 fn parse_log_level_from_str(s: &str) -> log::LevelFilter {
     s.parse().unwrap_or(log::LevelFilter::Info)
@@ -198,6 +198,7 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let config = Arc::new(RwLock::new(config));
     let shutdown = CancellationToken::new();
     let paused = Arc::new(Mutex::new(false));
+    let last_written: Arc<tokio::sync::Mutex<String>> = Arc::new(tokio::sync::Mutex::new(String::new()));
     let (clip_tx, clip_rx) = mpsc::channel::<ClipEvent>(64);
     let (msg_tx, msg_rx) = mpsc::channel::<InboundMessage>(64);
     let (status_tx, status_rx) = watch::channel(SyncStatus::Disconnected);
@@ -241,10 +242,11 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         paused: Arc::clone(&paused),
         passphrase_fn,
         app: app.clone(),
+        last_written: Arc::clone(&last_written),
     };
 
     // Spawn tasks
-    clipboard::spawn(app.clone(), clip_tx);
+    clipboard::spawn(app.clone(), clip_tx, Arc::clone(&last_written), shutdown.clone());
     log::info!("ClipboardTask spawned");
     let sse_abort = sse_task::spawn(
         Arc::clone(&backend) as Arc<dyn crate::backend::SyncBackend>,
