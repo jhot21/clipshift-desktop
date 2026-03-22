@@ -46,12 +46,12 @@ impl TrayHandle {
             log::warn!("Failed to set activation policy: {e}");
         }
 
-        if let Some(w) = self.app.get_webview_window("settings") {
+        if let Some(w) = self.app.get_webview_window(crate::SETTINGS_WINDOW_LABEL) {
             let _ = w.show();
             let _ = w.set_focus();
         } else {
             if let Ok(w) = tauri::WebviewWindowBuilder::new(
-                &self.app, "settings", tauri::WebviewUrl::App("index.html".into()),
+                &self.app, crate::SETTINGS_WINDOW_LABEL, tauri::WebviewUrl::App("index.html".into()),
             )
             .title("ClipSHIFT Settings").inner_size(480.0, 620.0).resizable(false).build()
             {
