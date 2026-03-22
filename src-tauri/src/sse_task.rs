@@ -2,14 +2,14 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, Duration};
 use tokio_util::sync::CancellationToken;
-use crate::{backend::SyncBackend, types::{MsgEvent, SyncStatus}};
+use crate::{backend::SyncBackend, types::{InboundMessage, SyncStatus}};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
 pub async fn run(
     backend: Arc<dyn SyncBackend>,
-    msg_tx: mpsc::Sender<MsgEvent>,
+    msg_tx: mpsc::Sender<InboundMessage>,
     status_tx: watch::Sender<SyncStatus>,
     shutdown: CancellationToken,
 ) {
@@ -49,7 +49,7 @@ pub async fn run(
 /// Spawn SseTask and return its AbortHandle for forced reconnect.
 pub fn spawn(
     backend: Arc<dyn SyncBackend>,
-    msg_tx: mpsc::Sender<MsgEvent>,
+    msg_tx: mpsc::Sender<InboundMessage>,
     status_tx: watch::Sender<SyncStatus>,
     shutdown: CancellationToken,
 ) -> tokio::task::AbortHandle {

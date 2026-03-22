@@ -3,7 +3,7 @@
 
 use clipshift_desktop_lib::{
     backend::{ntfy::NtfyBackend, SyncBackend},
-    types::NtfyPublishPayload,
+    types::OutboundMessage,
 };
 use tokio::sync::mpsc;
 use tokio::time::{sleep, Duration};
@@ -14,13 +14,15 @@ fn unique_topic() -> String {
     format!("clipshift-test-{}", &uuid::Uuid::new_v4().to_string().replace('-', "")[..8])
 }
 
-fn test_payload(topic: &str, message: &str) -> NtfyPublishPayload {
-    NtfyPublishPayload {
-        topic: topic.to_string(),
-        title: "Test Device".into(),
-        message: message.into(),
-        tags: vec!["text".into()],
-        priority: 3,
+fn test_payload(message: &str) -> OutboundMessage {
+    OutboundMessage {
+        device_name: "Test Device".into(),
+        device_id: "test-uuid".into(),
+        content_type: "text".into(),
+        content: message.into(),
+        encrypted: false,
+        timestamp: 1711065600000,
+        version: 1,
     }
 }
 
@@ -29,7 +31,7 @@ fn test_payload(topic: &str, message: &str) -> NtfyPublishPayload {
 async fn publish_returns_nonempty_message_id() {
     let topic = unique_topic();
     let backend = NtfyBackend::new(HOST.into(), topic.clone(), None);
-    let id = backend.publish(&test_payload(&topic, r#"{"version":1}"#)).await.unwrap();
+    let id = backend.publish(&test_payload(r#"{"version":1}"#)).await.unwrap();
     assert!(!id.is_empty());
 }
 
@@ -44,11 +46,11 @@ async fn subscribe_receives_published_message() {
     tokio::spawn(async move { let _ = subscriber.subscribe(msg_tx).await; });
     sleep(Duration::from_millis(500)).await; // wait for SSE connection
 
-    publisher.publish(&test_payload(&topic, "hello-from-test")).await.unwrap();
+    publisher.publish(&test_payload("hello-from-test")).await.unwrap();
 
     let event = tokio::time::timeout(Duration::from_secs(5), msg_rx.recv())
         .await.expect("timed out").expect("channel closed");
     assert_eq!(event.device_name, "Test Device");
-    assert_eq!(event.raw_message, "hello-from-test");
+    assert_eq!(event.content, "hello-from-test");
     assert!(!event.encrypted);
 }
