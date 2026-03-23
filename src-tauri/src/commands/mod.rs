@@ -197,14 +197,22 @@ pub async fn save_encryption(
     app: AppHandle,
     enabled: bool,
     passphrase: Option<String>,
+    keep_passphrase: bool,
 ) -> Result<(), String> {
-    log::debug!("Command: save_encryption enabled={}", enabled);
+    log::debug!(
+        "Command: save_encryption enabled={} keep_passphrase={}",
+        enabled,
+        keep_passphrase
+    );
     use tauri_plugin_keyring::KeyringExt;
     if enabled {
-        let p = passphrase.ok_or("Passphrase required when encryption is enabled")?;
-        app.keyring()
-            .set_password("clipshift", "clipshift.passphrase", &p)
-            .map_err(|e| AppError::Keychain(e.to_string()).to_string())?;
+        if !keep_passphrase {
+            let p = passphrase.ok_or("Passphrase required when encryption is enabled")?;
+            app.keyring()
+                .set_password("clipshift", "clipshift.passphrase", &p)
+                .map_err(|e| AppError::Keychain(e.to_string()).to_string())?;
+        }
+        // keep_passphrase=true: passphrase already in keychain, skip write
     } else {
         let _ = app
             .keyring()
