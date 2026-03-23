@@ -3,7 +3,7 @@
   export let config: any;
   let deviceName = config.device_name;
   let notificationsEnabled = config.notifications_enabled;
-  let launchAtLogin = false;
+  let launchAtLogin = config.launch_at_login ?? false;
   let error = ''; let saved = false;
 
   async function save() {
