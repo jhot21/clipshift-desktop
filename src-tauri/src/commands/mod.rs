@@ -113,13 +113,35 @@ pub async fn save_general(
     .map_err(|e| e.to_string())
 }
 
+/// Resolves a tri-state token update into (active_token, optional_keychain_op).
+/// - None          → keep existing (no keychain change)
+/// - Some(None)    → delete token
+/// - Some(Some(t)) → set new token
+///
+/// Returns:
+///   active_token: the token to pass to the backend (may come from `existing`)
+///   keychain_op:  Some((key, None)) = delete, Some((key, Some(v))) = set, None = no-op
+pub fn resolve_token(
+    token: Option<Option<String>>,
+    existing: Option<String>,
+) -> (Option<String>, Option<(String, Option<String>)>) {
+    match token {
+        None => (existing, None),
+        Some(None) => (None, Some(("clipshift.ntfy_token".into(), None))),
+        Some(Some(t)) => (
+            Some(t.clone()),
+            Some(("clipshift.ntfy_token".into(), Some(t))),
+        ),
+    }
+}
+
 #[tauri::command]
 pub async fn save_backend(
     state: State<'_, AppState>,
     app: AppHandle,
     host: String,
     topic: String,
-    token: Option<String>,
+    token: Option<Option<String>>,
 ) -> Result<(), String> {
     log::debug!("Command: save_backend host={} topic={}", host, topic);
     validate_topic(&topic)?;
@@ -132,25 +154,31 @@ pub async fn save_backend(
     }
 
     use tauri_plugin_keyring::KeyringExt;
-    if let Some(t) = &token {
-        app.keyring()
-            .set_password("clipshift", "clipshift.ntfy_token", t)
-            .map_err(|e| AppError::Keychain(e.to_string()).to_string())?;
-    } else {
-        let _ = app
-            .keyring()
-            .delete_password("clipshift", "clipshift.ntfy_token");
+    let existing = app
+        .keyring()
+        .get_password("clipshift", "clipshift.ntfy_token")
+        .ok()
+        .flatten();
+    let (active_token, keychain_op) = resolve_token(token, existing);
+    if let Some((key, value)) = keychain_op {
+        match value {
+            Some(v) => app
+                .keyring()
+                .set_password("clipshift", &key, &v)
+                .map_err(|e| AppError::Keychain(e.to_string()).to_string())?,
+            None => {
+                let _ = app.keyring().delete_password("clipshift", &key);
+            }
+        }
     }
 
     // Abort old SseTask and spawn a fresh one with the new backend config.
-    // Holding the lock across abort+spawn prevents double-spawn races.
     let mut abort_guard = state.sse_abort.lock().await;
     if let Some(h) = abort_guard.take() {
         h.abort();
     }
     let new_backend: Arc<dyn crate::backend::SyncBackend> =
-        Arc::new(NtfyBackend::new(host, topic, token));
-    // Update shared backend so SyncEngine uses it for future publishes.
+        Arc::new(NtfyBackend::new(host, topic, active_token));
     *state.backend.write().await = Arc::clone(&new_backend);
     let handle = crate::sse_task::spawn(
         new_backend,
@@ -241,6 +269,43 @@ fn save_config_to_disk(cfg: &AppConfig, app: &AppHandle) -> Result<(), String> {
         .map_err(|e: tauri::Error| e.to_string())?
         .join("config.toml");
     cfg.save(&path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod token_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_token_none_keeps_existing() {
+        let (active, op) = resolve_token(None, Some("old_token".into()));
+        assert_eq!(active, Some("old_token".into()));
+        assert!(op.is_none());
+    }
+
+    #[test]
+    fn resolve_token_some_none_deletes() {
+        let (active, op) = resolve_token(Some(None), Some("old_token".into()));
+        assert!(active.is_none());
+        let (key, val) = op.unwrap();
+        assert_eq!(key, "clipshift.ntfy_token");
+        assert!(val.is_none());
+    }
+
+    #[test]
+    fn resolve_token_some_some_updates() {
+        let (active, op) = resolve_token(Some(Some("new_token".into())), None);
+        assert_eq!(active, Some("new_token".into()));
+        let (key, val) = op.unwrap();
+        assert_eq!(key, "clipshift.ntfy_token");
+        assert_eq!(val, Some("new_token".into()));
+    }
+
+    #[test]
+    fn resolve_token_none_with_no_existing() {
+        let (active, op) = resolve_token(None, None);
+        assert!(active.is_none());
+        assert!(op.is_none());
+    }
 }
 
 #[cfg(test)]
