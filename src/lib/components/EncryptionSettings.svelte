@@ -2,17 +2,20 @@
   import { invoke } from '@tauri-apps/api/core';
   export let config: any;
   let enabled = config.crypto.enabled;
+  let passphraseSet = config.has_passphrase ?? false;
   let passphrase = ''; let confirm = '';
   let error = ''; let saved = false;
 
   async function save() {
     error = '';
-    if (enabled) {
+    const keepPassphrase = enabled && passphraseSet && !passphrase;
+    if (enabled && !keepPassphrase) {
       if (!passphrase) { error = 'Passphrase is required'; return; }
       if (passphrase !== confirm) { error = 'Passphrases do not match'; return; }
     }
     try {
-      await invoke('save_encryption', { enabled, passphrase: enabled ? passphrase : null });
+      await invoke('save_encryption', { enabled, passphrase: enabled && !keepPassphrase ? passphrase : null, keepPassphrase });
+      passphraseSet = enabled && (!!passphrase || passphraseSet);
       saved = true; passphrase = ''; confirm = '';
       setTimeout(() => saved = false, 2000);
     } catch (e: any) { error = String(e); }
@@ -26,6 +29,9 @@
     <label>Passphrase<input type="password" bind:value={passphrase} autocomplete="new-password" /></label>
     <label>Confirm passphrase<input type="password" bind:value={confirm} autocomplete="new-password" /></label>
     <p class="note">Your passphrase is stored in your system keychain and never written to disk.</p>
+    {#if passphraseSet && !passphrase}
+      <p class="note">Passphrase saved in keychain — enter a new one to change it</p>
+    {/if}
   {/if}
   {#if error}<p class="error">{error}</p>{/if}
   <button on:click={save}>Save</button>
