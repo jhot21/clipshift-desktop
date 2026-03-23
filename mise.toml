@@ -1,0 +1,5 @@
+[tools]
+node = "lts"
+"npm:@tauri-apps/cli" = "latest"
+"npm:vite" = "latest"
+rust = "1"

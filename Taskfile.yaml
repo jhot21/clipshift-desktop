@@ -1,0 +1,60 @@
+version: "3"
+
+tasks:
+  dev:
+    desc: Start Tauri dev server (frontend + backend)
+    cmd: tauri dev
+
+  build:
+    desc: Build the Tauri app for production
+    cmd: tauri build
+
+  check:
+    desc: Run Svelte type checking
+    cmd: npm run check
+
+  check:watch:
+    desc: Run Svelte type checking in watch mode
+    cmd: npm run check:watch
+
+  install:
+    desc: Install npm dependencies
+    cmd: npm install
+
+  test:
+    desc: Run Rust tests
+    dir: src-tauri
+    cmd: cargo test
+
+  test:integration:
+    desc: Run Rust integration tests (including ignored)
+    dir: src-tauri
+    cmd: cargo test -- --include-ignored
+
+  lint:
+    desc: Run Clippy linter on Rust code
+    dir: src-tauri
+    cmd: cargo clippy -- -D warnings
+
+  fmt:
+    desc: Format Rust code
+    dir: src-tauri
+    cmd: cargo fmt
+
+  fmt:check:
+    desc: Check Rust formatting without modifying files
+    dir: src-tauri
+    cmd: cargo fmt -- --check
+
+  clean:
+    desc: Clean Rust build artifacts
+    dir: src-tauri
+    cmd: cargo clean
+
+  ci:
+    desc: Run all checks (fmt, lint, svelte-check, tests)
+    cmds:
+      - task: fmt:check
+      - task: lint
+      - task: check
+      - task: test
