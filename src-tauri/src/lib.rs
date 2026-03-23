@@ -56,9 +56,7 @@ fn config_path_from_env() -> Option<std::path::PathBuf> {
         // config.toml lives in %APPDATA% (roaming); log files live in %LOCALAPPDATA% (local).
         // These are distinct locations on Windows.
         let appdata = std::env::var("APPDATA").ok()?;
-        return Some(
-            std::path::PathBuf::from(appdata).join("me.jhot.clipshift\\config.toml"),
-        );
+        return Some(std::path::PathBuf::from(appdata).join("me.jhot.clipshift\\config.toml"));
     }
     #[allow(unreachable_code)]
     None
@@ -124,9 +122,10 @@ pub fn run() {
                     // Restore Accessory policy so the Dock icon disappears;
                     // open_settings() promotes to Regular when the window is shown.
                     #[cfg(target_os = "macos")]
-                    if let Err(e) = window.app_handle().set_activation_policy(
-                        tauri::ActivationPolicy::Accessory,
-                    ) {
+                    if let Err(e) = window
+                        .app_handle()
+                        .set_activation_policy(tauri::ActivationPolicy::Accessory)
+                    {
                         log::warn!("Failed to set activation policy: {e}");
                     }
                 }
@@ -136,7 +135,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 use tauri::ActivationPolicy;
-                let _ = app.set_activation_policy(ActivationPolicy::Accessory);
+                app.set_activation_policy(ActivationPolicy::Accessory);
             }
 
             let handle = app.handle().clone();
@@ -198,7 +197,8 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let config = Arc::new(RwLock::new(config));
     let shutdown = CancellationToken::new();
     let paused = Arc::new(Mutex::new(false));
-    let last_written: Arc<tokio::sync::Mutex<String>> = Arc::new(tokio::sync::Mutex::new(String::new()));
+    let last_written: Arc<tokio::sync::Mutex<String>> =
+        Arc::new(tokio::sync::Mutex::new(String::new()));
     let (clip_tx, clip_rx) = mpsc::channel::<ClipEvent>(64);
     let (msg_tx, msg_rx) = mpsc::channel::<InboundMessage>(64);
     let (status_tx, status_rx) = watch::channel(SyncStatus::Disconnected);
@@ -209,7 +209,11 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let backend: Arc<NtfyBackend> = {
         let cfg = config.read().await;
         let token = load_secret(&app, "clipshift.ntfy_token");
-        Arc::new(NtfyBackend::new(cfg.backend.ntfy.host.clone(), cfg.backend.ntfy.topic.clone(), token))
+        Arc::new(NtfyBackend::new(
+            cfg.backend.ntfy.host.clone(),
+            cfg.backend.ntfy.topic.clone(),
+            token,
+        ))
     };
     // Shared backend wrapper — updated by save_backend so SyncEngine always publishes
     // to the current backend without restarting the engine.
@@ -223,10 +227,9 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
     // Notification batcher
     let tray_for_notif = Arc::clone(&tray);
-    let batcher = NotificationBatcher::new(
-        tokio::time::Duration::from_secs(3),
-        move |msg| tray_for_notif.show_notification("ClipSHIFT", &msg),
-    );
+    let batcher = NotificationBatcher::new(tokio::time::Duration::from_secs(3), move |msg| {
+        tray_for_notif.show_notification("ClipSHIFT", &msg)
+    });
 
     // Build SyncEngine
     let engine = SyncEngine {
@@ -246,7 +249,12 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Spawn tasks
-    clipboard::spawn(app.clone(), clip_tx, Arc::clone(&last_written), shutdown.clone());
+    clipboard::spawn(
+        app.clone(),
+        clip_tx,
+        Arc::clone(&last_written),
+        shutdown.clone(),
+    );
     log::info!("ClipboardTask spawned");
     let sse_abort = sse_task::spawn(
         Arc::clone(&backend) as Arc<dyn crate::backend::SyncBackend>,
@@ -296,7 +304,9 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    if is_first_run { tray.open_settings(); }
+    if is_first_run {
+        tray.open_settings();
+    }
 
     Ok(())
 }
