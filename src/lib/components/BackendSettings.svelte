@@ -4,12 +4,18 @@
   let host = config.backend.ntfy.host;
   let topic = config.backend.ntfy.topic;
   let token = '';
+  let tokenSet = config.has_ntfy_token ?? false;
+  let tokenEdited = false;
   let error = ''; let saved = false; let testing = false; let testResult = '';
 
   async function save() {
     error = '';
     try {
-      await invoke('save_backend', { host, topic, token: token || null });
+      const invokeArgs: any = { host, topic };
+      if (tokenEdited) { invokeArgs.token = token !== '' ? token : null; }
+      await invoke('save_backend', invokeArgs);
+      tokenSet = token !== '' ? true : (tokenEdited ? false : tokenSet);
+      tokenEdited = false;
       saved = true; setTimeout(() => saved = false, 2000);
     } catch (e: any) { error = String(e); }
   }
@@ -31,7 +37,7 @@
       <button class="sec" on:click={generate}>Generate</button>
     </div>
   </label>
-  <label>Bearer token (optional)<input type="password" bind:value={token} /></label>
+  <label>Bearer token (optional)<input type="password" bind:value={token} on:input={() => tokenEdited = true} placeholder={tokenSet && !token ? '••••••••' : ''} /></label>
   {#if error}<p class="error">{error}</p>{/if}
   <div class="actions">
     <button on:click={save}>Save</button>
