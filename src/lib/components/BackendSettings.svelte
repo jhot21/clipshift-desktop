@@ -14,6 +14,7 @@
       const invokeArgs: any = { host, topic };
       if (tokenEdited) { invokeArgs.token = token !== '' ? token : null; }
       await invoke('save_backend', invokeArgs);
+      // Read tokenEdited before resetting it; token is not cleared (host/topic parity).
       tokenSet = token !== '' ? true : (tokenEdited ? false : tokenSet);
       tokenEdited = false;
       saved = true; setTimeout(() => saved = false, 2000);

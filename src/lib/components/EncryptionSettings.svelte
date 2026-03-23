@@ -15,6 +15,7 @@
     }
     try {
       await invoke('save_encryption', { enabled, passphrase: enabled && !keepPassphrase ? passphrase : null, keepPassphrase });
+      // Read passphraseSet before clearing passphrase: !!passphrase is true when user just set a new one.
       passphraseSet = enabled && (!!passphrase || passphraseSet);
       saved = true; passphrase = ''; confirm = '';
       setTimeout(() => saved = false, 2000);
