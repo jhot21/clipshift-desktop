@@ -1,10 +1,6 @@
 pub mod dedup;
 pub mod notification;
 
-use std::sync::Arc;
-use tauri::AppHandle;
-use tokio::sync::{mpsc, watch, RwLock, Mutex};
-use tokio_util::sync::CancellationToken;
 use crate::{
     backend::SyncBackend,
     clipboard::content::ClipboardContent,
@@ -15,6 +11,10 @@ use crate::{
     tray::TrayHandle,
     types::{ClipEvent, InboundMessage, OutboundMessage, SyncStatus},
 };
+use std::sync::Arc;
+use tauri::AppHandle;
+use tokio::sync::{mpsc, watch, Mutex, RwLock};
+use tokio_util::sync::CancellationToken;
 
 pub struct SyncEngine {
     pub(crate) clip_rx: mpsc::Receiver<ClipEvent>,
@@ -55,11 +55,17 @@ impl SyncEngine {
         let ClipEvent::Changed(content) = event;
         log::debug!("Clip event received: {} bytes", content.byte_len());
 
-        if *self.paused.lock().await { return; }
-        if content.byte_len() > 4096 { return; }
+        if *self.paused.lock().await {
+            return;
+        }
+        if content.byte_len() > 4096 {
+            return;
+        }
 
         let cfg = self.config.read().await;
-        if cfg.backend.ntfy.topic.is_empty() { return; }
+        if cfg.backend.ntfy.topic.is_empty() {
+            return;
+        }
 
         let ClipboardContent::Text { data: text } = &content;
 
@@ -74,12 +80,14 @@ impl SyncEngine {
                     Ok(enc) => (enc, true),
                     Err(e) => {
                         log::error!("Encrypt: {}", e);
-                        self.tray.set_status(SyncStatus::Error("Encryption failed".into()));
+                        self.tray
+                            .set_status(SyncStatus::Error("Encryption failed".into()));
                         return;
                     }
                 },
                 None => {
-                    self.tray.set_status(SyncStatus::Error("No passphrase configured".into()));
+                    self.tray
+                        .set_status(SyncStatus::Error("No passphrase configured".into()));
                     return;
                 }
             }
@@ -107,12 +115,20 @@ impl SyncEngine {
                     self.tray.set_status(SyncStatus::Connected);
                 }
             }
-            Err(e) => { log::error!("Publish: {}", e); self.tray.set_status(SyncStatus::Error(e.to_string())); }
+            Err(e) => {
+                log::error!("Publish: {}", e);
+                self.tray.set_status(SyncStatus::Error(e.to_string()));
+            }
         }
     }
 
     async fn handle_msg(&mut self, msg: InboundMessage) {
-        log::debug!("Msg event received: id={} encrypted={} content_len={}", msg.id, msg.encrypted, msg.content.len());
+        log::debug!(
+            "Msg event received: id={} encrypted={} content_len={}",
+            msg.id,
+            msg.encrypted,
+            msg.content.len()
+        );
 
         // 1. Version check
         if let Some(v) = msg.version {
@@ -126,7 +142,11 @@ impl SyncEngine {
         match msg.content_type.as_deref() {
             None | Some("text") => {}
             Some(t) => {
-                log::debug!("Skipping message id={} — unsupported content type '{}'", msg.id, t);
+                log::debug!(
+                    "Skipping message id={} — unsupported content type '{}'",
+                    msg.id,
+                    t
+                );
                 return;
             }
         }
@@ -151,22 +171,29 @@ impl SyncEngine {
         let text = if msg.encrypted {
             match (self.passphrase_fn)() {
                 None => {
-                    self.tray.show_notification("ClipSHIFT", "Clipboard sync failed — check your passphrase");
+                    self.tray.show_notification(
+                        "ClipSHIFT",
+                        "Clipboard sync failed — check your passphrase",
+                    );
                     return;
                 }
-                Some(p) => {
-                    match crypto::decrypt(&msg.content, &p) {
-                        Ok(bytes) => match String::from_utf8(bytes) {
-                            Ok(s) => s,
-                            Err(e) => { log::error!("Decrypted bytes not valid UTF-8: {}", e); return; }
-                        },
+                Some(p) => match crypto::decrypt(&msg.content, &p) {
+                    Ok(bytes) => match String::from_utf8(bytes) {
+                        Ok(s) => s,
                         Err(e) => {
-                            log::error!("Decrypt: {}", e);
-                            self.tray.show_notification("ClipSHIFT", "Clipboard sync failed — check your passphrase");
+                            log::error!("Decrypted bytes not valid UTF-8: {}", e);
                             return;
                         }
+                    },
+                    Err(e) => {
+                        log::error!("Decrypt: {}", e);
+                        self.tray.show_notification(
+                            "ClipSHIFT",
+                            "Clipboard sync failed — check your passphrase",
+                        );
+                        return;
                     }
-                }
+                },
             }
         } else {
             msg.content.clone()

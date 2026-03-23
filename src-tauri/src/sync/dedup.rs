@@ -6,7 +6,9 @@ pub struct DedupGuard {
 
 impl DedupGuard {
     pub fn new() -> Self {
-        Self { sent_ids: BoundedSet::new(64) }
+        Self {
+            sent_ids: BoundedSet::new(64),
+        }
     }
 
     /// True if this message originated from our own device (skip it).
@@ -48,7 +50,9 @@ mod tests {
 
     fn guard_with_sent(ids: &[&str]) -> DedupGuard {
         let mut g = DedupGuard::new();
-        for id in ids { g.record_sent(id.to_string()); }
+        for id in ids {
+            g.record_sent(id.to_string());
+        }
         g
     }
 
@@ -99,7 +103,13 @@ mod tests {
     #[test]
     fn no_match_is_not_own() {
         let g = guard_with_sent(&["id-mine"]);
-        assert!(!g.is_own_message("id-theirs", Some("their-uuid"), "TheirDevice", "my-uuid", "MacBook"));
+        assert!(!g.is_own_message(
+            "id-theirs",
+            Some("their-uuid"),
+            "TheirDevice",
+            "my-uuid",
+            "MacBook"
+        ));
     }
 
     // Race condition: echo arrives before POST response (sent_ids empty, but device_id present)

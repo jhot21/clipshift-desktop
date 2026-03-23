@@ -1,5 +1,10 @@
-use tauri::{AppHandle, Manager, image::Image, menu::{Menu, MenuItem, PredefinedMenuItem}, tray::{TrayIcon, TrayIconBuilder}};
 use crate::types::SyncStatus;
+use tauri::{
+    image::Image,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{TrayIcon, TrayIconBuilder},
+    AppHandle, Manager,
+};
 
 pub struct TrayHandle {
     tray: TrayIcon,
@@ -35,7 +40,12 @@ impl TrayHandle {
             .menu(&menu)
             .tooltip("ClipSHIFT — Disconnected")
             .build(app)?;
-        Ok(Self { tray, app: app.clone(), icon_dark, icon_light })
+        Ok(Self {
+            tray,
+            app: app.clone(),
+            icon_dark,
+            icon_light,
+        })
     }
 
     /// Swap tray icon to match the current system theme.
@@ -71,7 +81,10 @@ impl TrayHandle {
         // Promote to Regular so the Dock icon appears before the window is visible.
         // The close handler in lib.rs restores Accessory when the window is dismissed.
         #[cfg(target_os = "macos")]
-        if let Err(e) = self.app.set_activation_policy(tauri::ActivationPolicy::Regular) {
+        if let Err(e) = self
+            .app
+            .set_activation_policy(tauri::ActivationPolicy::Regular)
+        {
             log::warn!("Failed to set activation policy: {e}");
         }
 
@@ -80,9 +93,14 @@ impl TrayHandle {
             let _ = w.set_focus();
         } else {
             if let Ok(w) = tauri::WebviewWindowBuilder::new(
-                &self.app, crate::SETTINGS_WINDOW_LABEL, tauri::WebviewUrl::App("index.html".into()),
+                &self.app,
+                crate::SETTINGS_WINDOW_LABEL,
+                tauri::WebviewUrl::App("index.html".into()),
             )
-            .title("ClipSHIFT Settings").inner_size(480.0, 620.0).resizable(false).build()
+            .title("ClipSHIFT Settings")
+            .inner_size(480.0, 620.0)
+            .resizable(false)
+            .build()
             {
                 let _ = w.set_focus();
             }
@@ -94,7 +112,9 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
     use tauri::Emitter;
     use tauri::Manager;
     match event_id {
-        "open" => { let _ = app.emit("tray-open-settings", ()); }
+        "open" => {
+            let _ = app.emit("tray-open-settings", ());
+        }
         "pause" => {
             let app = app.clone();
             // Route through AppState to ensure tray status is updated in sync with the pause flip.
@@ -113,7 +133,9 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
                 });
             });
         }
-        "quit" => { app.exit(0); }
+        "quit" => {
+            app.exit(0);
+        }
         _ => {}
     }
 }

@@ -1,6 +1,6 @@
+use crate::error::AppError;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use crate::error::AppError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -16,8 +16,12 @@ pub struct AppConfig {
     pub log_level: String,
 }
 
-fn default_true() -> bool { true }
-fn default_log_level_str() -> String { "info".into() }
+fn default_true() -> bool {
+    true
+}
+fn default_log_level_str() -> String {
+    "info".into()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BackendConfig {
@@ -32,10 +36,17 @@ pub struct NtfyConfig {
     pub topic: String,
 }
 
-fn default_ntfy_host() -> String { "https://ntfy.sh".into() }
+fn default_ntfy_host() -> String {
+    "https://ntfy.sh".into()
+}
 
 impl Default for NtfyConfig {
-    fn default() -> Self { Self { host: default_ntfy_host(), topic: String::new() } }
+    fn default() -> Self {
+        Self {
+            host: default_ntfy_host(),
+            topic: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -46,14 +57,18 @@ pub struct CryptoConfig {
 
 impl AppConfig {
     pub fn load(path: &Path) -> Result<Option<Self>, AppError> {
-        if !path.exists() { return Ok(None); }
+        if !path.exists() {
+            return Ok(None);
+        }
         let text = std::fs::read_to_string(path)?;
         let config = toml::from_str(&text).map_err(|e| AppError::Config(e.to_string()))?;
         log::debug!("Config loaded from {:?}", path);
         Ok(Some(config))
     }
     pub fn save(&self, path: &Path) -> Result<(), AppError> {
-        if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         let text = toml::to_string_pretty(self).map_err(|e| AppError::Config(e.to_string()))?;
         let log_comment = concat!(
             "# Log level: off, error, warn, info, debug, trace (default: info)\n",

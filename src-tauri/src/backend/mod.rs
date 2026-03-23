@@ -1,7 +1,7 @@
-use async_trait::async_trait;
-use tokio::sync::mpsc;
 use crate::error::AppError;
 use crate::types::{InboundMessage, OutboundMessage};
+use async_trait::async_trait;
+use tokio::sync::mpsc;
 
 /// `subscribe()` makes a SINGLE connection attempt and streams events until disconnected.
 /// Returns the number of events successfully delivered.

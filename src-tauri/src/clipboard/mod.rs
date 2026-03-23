@@ -1,10 +1,10 @@
 pub mod content;
 
-use std::sync::Arc;
-use tokio::sync::{mpsc, Mutex};
-use tauri::AppHandle;
-use crate::types::ClipEvent;
 use crate::clipboard::content::ClipboardContent;
+use crate::types::ClipEvent;
+use std::sync::Arc;
+use tauri::AppHandle;
+use tokio::sync::{mpsc, Mutex};
 
 /// Polls the clipboard every 500ms and forwards changes to SyncEngine.
 /// tauri-plugin-clipboard-manager 2.x is read/write-only with no event emission,

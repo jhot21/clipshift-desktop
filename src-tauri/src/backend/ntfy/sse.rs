@@ -7,7 +7,11 @@ pub struct JsonStreamParser {
 }
 
 impl JsonStreamParser {
-    pub fn new() -> Self { Self { buffer: String::new() } }
+    pub fn new() -> Self {
+        Self {
+            buffer: String::new(),
+        }
+    }
 
     pub fn push(&mut self, chunk: &[u8]) -> Vec<InboundMessage> {
         let text = match std::str::from_utf8(chunk) {
@@ -17,7 +21,9 @@ impl JsonStreamParser {
         self.buffer.push_str(text);
         let mut events = Vec::new();
         while let Some(newline_pos) = self.buffer.find('\n') {
-            let line = self.buffer[..newline_pos].trim_end_matches('\r').to_string();
+            let line = self.buffer[..newline_pos]
+                .trim_end_matches('\r')
+                .to_string();
             self.buffer.drain(..=newline_pos);
             if let Some(event) = parse_line(&line) {
                 events.push(event);
@@ -28,7 +34,9 @@ impl JsonStreamParser {
 }
 
 impl Default for JsonStreamParser {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 fn parse_line(line: &str) -> Option<InboundMessage> {
@@ -41,16 +49,26 @@ fn parse_line(line: &str) -> Option<InboundMessage> {
     let id = json["id"].as_str().map(String::from)?;
     let device_name = match json["title"].as_str() {
         Some(t) => t.to_string(),
-        None => { log::debug!("Skipping message id={} (no title)", id); return None; }
+        None => {
+            log::debug!("Skipping message id={} (no title)", id);
+            return None;
+        }
     };
     let content = match json["message"].as_str().filter(|s| !s.is_empty()) {
         Some(m) => m.to_string(),
-        None => { log::debug!("Skipping message id={} (empty message)", id); return None; }
+        None => {
+            log::debug!("Skipping message id={} (empty message)", id);
+            return None;
+        }
     };
 
     let tags: Vec<String> = json["tags"]
         .as_array()
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
 
     let mut device_id: Option<String> = None;
@@ -73,10 +91,24 @@ fn parse_line(line: &str) -> Option<InboundMessage> {
         }
     }
 
-    log::debug!("Parsed inbound: id={} encrypted={} device_id={:?} content_len={}",
-        id, encrypted, device_id, content.len());
+    log::debug!(
+        "Parsed inbound: id={} encrypted={} device_id={:?} content_len={}",
+        id,
+        encrypted,
+        device_id,
+        content.len()
+    );
 
-    Some(InboundMessage { id, device_name, device_id, timestamp, version, content_type, content, encrypted })
+    Some(InboundMessage {
+        id,
+        device_name,
+        device_id,
+        timestamp,
+        version,
+        content_type,
+        content,
+        encrypted,
+    })
 }
 
 #[cfg(test)]
@@ -100,7 +132,9 @@ mod tests {
             format!("type:{}", content_type),
             format!("ts:{}", timestamp),
         ];
-        if encrypted { tags.push("encrypted".into()); }
+        if encrypted {
+            tags.push("encrypted".into());
+        }
         let line = serde_json::json!({
             "id": id, "event": "message", "topic": "test",
             "title": title, "message": message, "tags": tags
@@ -120,8 +154,16 @@ mod tests {
     #[test]
     fn parses_plain_message_with_all_tags() {
         let mut p = JsonStreamParser::new();
-        let bytes = full_json_line("abc", "MacBook", "hello world",
-            "550e8400-e29b-41d4-a716-446655440000", 1711065600000, 1, "text", false);
+        let bytes = full_json_line(
+            "abc",
+            "MacBook",
+            "hello world",
+            "550e8400-e29b-41d4-a716-446655440000",
+            1711065600000,
+            1,
+            "text",
+            false,
+        );
         let mut events = p.push(&bytes);
         assert_eq!(events.len(), 1);
         let e = events.remove(0);
@@ -129,7 +171,10 @@ mod tests {
         assert_eq!(e.device_name, "MacBook");
         assert_eq!(e.content, "hello world");
         assert!(!e.encrypted);
-        assert_eq!(e.device_id.as_deref(), Some("550e8400-e29b-41d4-a716-446655440000"));
+        assert_eq!(
+            e.device_id.as_deref(),
+            Some("550e8400-e29b-41d4-a716-446655440000")
+        );
         assert_eq!(e.timestamp, Some(1711065600000));
         assert_eq!(e.version, Some(1));
         assert_eq!(e.content_type.as_deref(), Some("text"));
@@ -138,8 +183,16 @@ mod tests {
     #[test]
     fn parses_encrypted_message() {
         let mut p = JsonStreamParser::new();
-        let bytes = full_json_line("xyz", "PC", "dGVzdA==",
-            "uuid-2", 1711065600001, 1, "text", true);
+        let bytes = full_json_line(
+            "xyz",
+            "PC",
+            "dGVzdA==",
+            "uuid-2",
+            1711065600001,
+            1,
+            "text",
+            true,
+        );
         let mut events = p.push(&bytes);
         assert_eq!(events.len(), 1);
         let e = events.remove(0);

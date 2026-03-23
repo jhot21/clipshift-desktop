@@ -47,7 +47,7 @@ pub enum SyncStatus {
 mod tests {
     use super::*;
 
-#[test]
+    #[test]
     fn inbound_message_fields() {
         let msg = InboundMessage {
             id: "abc".into(),

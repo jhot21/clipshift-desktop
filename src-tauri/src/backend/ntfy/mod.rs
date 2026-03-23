@@ -1,13 +1,13 @@
 pub mod sse;
 
-use async_trait::async_trait;
-use serde::Serialize;
-use tokio::sync::mpsc;
-use reqwest::Client;
+use self::sse::JsonStreamParser;
 use crate::backend::SyncBackend;
 use crate::error::AppError;
 use crate::types::{InboundMessage, OutboundMessage};
-use self::sse::JsonStreamParser;
+use async_trait::async_trait;
+use reqwest::Client;
+use serde::Serialize;
+use tokio::sync::mpsc;
 
 /// Private wire payload — only used inside this module.
 #[derive(Serialize)]
@@ -32,7 +32,12 @@ impl NtfyBackend {
             .connect_timeout(std::time::Duration::from_secs(10))
             .build()
             .unwrap_or_default();
-        Self { host, topic, auth_token, client }
+        Self {
+            host,
+            topic,
+            auth_token,
+            client,
+        }
     }
 
     fn apply_auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -55,7 +60,9 @@ impl SyncBackend for NtfyBackend {
             format!("type:{}", msg.content_type),
             format!("ts:{}", msg.timestamp),
         ];
-        if msg.encrypted { tags.push("encrypted".into()); }
+        if msg.encrypted {
+            tags.push("encrypted".into());
+        }
 
         let payload = NtfyPublishPayload {
             topic: &self.topic,
@@ -66,13 +73,24 @@ impl SyncBackend for NtfyBackend {
         };
 
         let req = self.apply_auth(self.client.post(&url).json(&payload));
-        let resp = req.send().await.map_err(|e| AppError::Backend(e.to_string()))?;
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| AppError::Backend(e.to_string()))?;
         log::debug!("Publish response: status={}", resp.status());
         if !resp.status().is_success() {
-            return Err(AppError::Backend(format!("ntfy returned {}", resp.status())));
+            return Err(AppError::Backend(format!(
+                "ntfy returned {}",
+                resp.status()
+            )));
         }
-        let body: serde_json::Value = resp.json().await.map_err(|e| AppError::Backend(e.to_string()))?;
-        body["id"].as_str().map(String::from)
+        let body: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| AppError::Backend(e.to_string()))?;
+        body["id"]
+            .as_str()
+            .map(String::from)
             .ok_or_else(|| AppError::Backend("missing id in ntfy response".into()))
     }
 
@@ -86,9 +104,15 @@ impl SyncBackend for NtfyBackend {
         let url = format!("{}/{}/json", self.host.trim_end_matches('/'), self.topic);
         log::debug!("Subscribe request: url={}", url);
         let req = self.apply_auth(self.client.get(&url));
-        let mut resp = req.send().await.map_err(|e| AppError::Backend(e.to_string()))?;
+        let mut resp = req
+            .send()
+            .await
+            .map_err(|e| AppError::Backend(e.to_string()))?;
         if !resp.status().is_success() {
-            return Err(AppError::Backend(format!("ntfy subscribe returned {}", resp.status())));
+            return Err(AppError::Backend(format!(
+                "ntfy subscribe returned {}",
+                resp.status()
+            )));
         }
         let mut parser = JsonStreamParser::new();
         let mut count = 0usize;
@@ -96,7 +120,9 @@ impl SyncBackend for NtfyBackend {
             match resp.chunk().await {
                 Ok(Some(chunk)) => {
                     for event in parser.push(&chunk) {
-                        if tx.send(event).await.is_err() { break; }
+                        if tx.send(event).await.is_err() {
+                            break;
+                        }
                         count += 1;
                     }
                 }
@@ -107,5 +133,7 @@ impl SyncBackend for NtfyBackend {
         Ok(count)
     }
 
-    fn name(&self) -> &'static str { "ntfy" }
+    fn name(&self) -> &'static str {
+        "ntfy"
+    }
 }

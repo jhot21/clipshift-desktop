@@ -17,7 +17,9 @@ impl<T: Eq + Hash + Clone> BoundedSet<T> {
     }
 
     pub fn insert(&mut self, value: T) {
-        if self.set.contains(&value) { return; }
+        if self.set.contains(&value) {
+            return;
+        }
         if self.queue.len() == self.capacity {
             if let Some(oldest) = self.queue.pop_front() {
                 self.set.remove(&oldest);

@@ -11,7 +11,10 @@ use tokio::time::{sleep, Duration};
 const HOST: &str = "http://127.0.0.1:8080";
 
 fn unique_topic() -> String {
-    format!("clipshift-test-{}", &uuid::Uuid::new_v4().to_string().replace('-', "")[..8])
+    format!(
+        "clipshift-test-{}",
+        &uuid::Uuid::new_v4().to_string().replace('-', "")[..8]
+    )
 }
 
 fn test_payload(message: &str) -> OutboundMessage {
@@ -31,7 +34,10 @@ fn test_payload(message: &str) -> OutboundMessage {
 async fn publish_returns_nonempty_message_id() {
     let topic = unique_topic();
     let backend = NtfyBackend::new(HOST.into(), topic.clone(), None);
-    let id = backend.publish(&test_payload(r#"{"version":1}"#)).await.unwrap();
+    let id = backend
+        .publish(&test_payload(r#"{"version":1}"#))
+        .await
+        .unwrap();
     assert!(!id.is_empty());
 }
 
@@ -43,13 +49,20 @@ async fn subscribe_receives_published_message() {
     let publisher = NtfyBackend::new(HOST.into(), topic.clone(), None);
 
     let (msg_tx, mut msg_rx) = mpsc::channel(10);
-    tokio::spawn(async move { let _ = subscriber.subscribe(msg_tx).await; });
+    tokio::spawn(async move {
+        let _ = subscriber.subscribe(msg_tx).await;
+    });
     sleep(Duration::from_millis(500)).await; // wait for SSE connection
 
-    publisher.publish(&test_payload("hello-from-test")).await.unwrap();
+    publisher
+        .publish(&test_payload("hello-from-test"))
+        .await
+        .unwrap();
 
     let event = tokio::time::timeout(Duration::from_secs(5), msg_rx.recv())
-        .await.expect("timed out").expect("channel closed");
+        .await
+        .expect("timed out")
+        .expect("channel closed");
     assert_eq!(event.device_name, "Test Device");
     assert_eq!(event.content, "hello-from-test");
     assert!(!event.encrypted);

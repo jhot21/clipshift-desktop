@@ -27,7 +27,9 @@ mod tests {
 
     #[test]
     fn text_byte_len_ascii() {
-        let c = ClipboardContent::Text { data: "hello".into() };
+        let c = ClipboardContent::Text {
+            data: "hello".into(),
+        };
         assert_eq!(c.byte_len(), 5);
     }
 
@@ -46,7 +48,9 @@ mod tests {
 
     #[test]
     fn serde_round_trip() {
-        let original = ClipboardContent::Text { data: "test".into() };
+        let original = ClipboardContent::Text {
+            data: "test".into(),
+        };
         let json = serde_json::to_string(&original).unwrap();
         let decoded: ClipboardContent = serde_json::from_str(&json).unwrap();
         assert!(matches!(decoded, ClipboardContent::Text { data } if data == "test"));

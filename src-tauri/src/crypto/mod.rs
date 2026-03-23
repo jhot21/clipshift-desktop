@@ -1,9 +1,12 @@
-use argon2::{Argon2, Params, Version, Algorithm};
-use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use chacha20poly1305::{XChaCha20Poly1305, XNonce, Key, aead::{Aead, KeyInit}};
+use crate::error::CryptoError;
+use argon2::{Algorithm, Argon2, Params, Version};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use chacha20poly1305::{
+    aead::{Aead, KeyInit},
+    Key, XChaCha20Poly1305, XNonce,
+};
 use rand::RngCore;
 use unicode_normalization::UnicodeNormalization;
-use crate::error::CryptoError;
 
 const VERSION: u8 = 1;
 const SALT_LEN: usize = 16;
@@ -21,7 +24,9 @@ pub fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<String, CryptoError
     let key = derive_key(&pass_bytes, &salt)?;
     let cipher = XChaCha20Poly1305::new(&key);
     let nonce = XNonce::from_slice(&nonce_bytes);
-    let ciphertext = cipher.encrypt(nonce, plaintext).map_err(|_| CryptoError::DecryptionFailed)?;
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext)
+        .map_err(|_| CryptoError::DecryptionFailed)?;
     let mut out = Vec::with_capacity(HEADER_LEN + ciphertext.len());
     out.push(VERSION);
     out.extend_from_slice(&salt);
@@ -34,9 +39,13 @@ pub fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<String, CryptoError
 pub fn decrypt(encoded: &str, passphrase: &str) -> Result<Vec<u8>, CryptoError> {
     log::debug!("decrypt called: input_len={}", encoded.len());
     let raw = BASE64.decode(encoded)?;
-    if raw.len() < HEADER_LEN + 1 { return Err(CryptoError::TooShort); }
+    if raw.len() < HEADER_LEN + 1 {
+        return Err(CryptoError::TooShort);
+    }
     let version = raw[0];
-    if version != VERSION { return Err(CryptoError::UnknownVersion(version)); }
+    if version != VERSION {
+        return Err(CryptoError::UnknownVersion(version));
+    }
     let salt = &raw[1..17];
     let nonce_bytes = &raw[17..41];
     let ciphertext = &raw[41..];
@@ -44,7 +53,9 @@ pub fn decrypt(encoded: &str, passphrase: &str) -> Result<Vec<u8>, CryptoError> 
     let key = derive_key(&pass_bytes, salt)?;
     let cipher = XChaCha20Poly1305::new(&key);
     let nonce = XNonce::from_slice(nonce_bytes);
-    cipher.decrypt(nonce, ciphertext).map_err(|_| CryptoError::DecryptionFailed)
+    cipher
+        .decrypt(nonce, ciphertext)
+        .map_err(|_| CryptoError::DecryptionFailed)
 }
 
 fn nfkc_utf8(s: &str) -> Vec<u8> {
@@ -55,7 +66,9 @@ fn derive_key(pass_bytes: &[u8], salt: &[u8]) -> Result<Key, CryptoError> {
     let params = Params::new(65536, 3, 1, Some(32)).map_err(|_| CryptoError::KdfFailed)?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut key_bytes = [0u8; 32];
-    argon2.hash_password_into(pass_bytes, salt, &mut key_bytes).map_err(|_| CryptoError::KdfFailed)?;
+    argon2
+        .hash_password_into(pass_bytes, salt, &mut key_bytes)
+        .map_err(|_| CryptoError::KdfFailed)?;
     Ok(Key::from(key_bytes))
 }
 
@@ -75,7 +88,10 @@ mod tests {
     #[test]
     fn wrong_passphrase_fails() {
         let enc = encrypt(b"secret", "right").unwrap();
-        assert!(matches!(decrypt(&enc, "wrong"), Err(CryptoError::DecryptionFailed)));
+        assert!(matches!(
+            decrypt(&enc, "wrong"),
+            Err(CryptoError::DecryptionFailed)
+        ));
     }
 
     #[test]
@@ -84,12 +100,15 @@ mod tests {
         let mut raw = BASE64.decode(&enc).unwrap();
         raw[0] = 99;
         let bad = BASE64.encode(&raw);
-        assert!(matches!(decrypt(&bad, "pass"), Err(CryptoError::UnknownVersion(99))));
+        assert!(matches!(
+            decrypt(&bad, "pass"),
+            Err(CryptoError::UnknownVersion(99))
+        ));
     }
 
     #[test]
     fn nfkc_normalization_cross_platform() {
-        let composed = "caf\u{00e9}";   // é as single codepoint
+        let composed = "caf\u{00e9}"; // é as single codepoint
         let decomposed = "cafe\u{0301}"; // e + combining accent
         let enc = encrypt(b"test", composed).unwrap();
         let dec = decrypt(&enc, decomposed).unwrap();

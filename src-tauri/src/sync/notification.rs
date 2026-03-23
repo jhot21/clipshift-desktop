@@ -18,7 +18,11 @@ pub struct NotificationBatcher {
 impl NotificationBatcher {
     pub fn new(window: Duration, emit_fn: impl Fn(String) + Send + Sync + 'static) -> Self {
         Self {
-            state: Arc::new(Mutex::new(BatcherState { count: 0, last_sender: None, timer: None })),
+            state: Arc::new(Mutex::new(BatcherState {
+                count: 0,
+                last_sender: None,
+                timer: None,
+            })),
             window,
             emit_fn: Arc::new(emit_fn),
         }
@@ -28,7 +32,9 @@ impl NotificationBatcher {
         let mut state = self.state.lock().await;
         state.count += 1;
         state.last_sender = Some(sender_name);
-        if let Some(h) = state.timer.take() { h.abort(); }
+        if let Some(h) = state.timer.take() {
+            h.abort();
+        }
 
         let state_clone = Arc::clone(&self.state);
         let emit = Arc::clone(&self.emit_fn);
@@ -37,7 +43,10 @@ impl NotificationBatcher {
             sleep(window).await;
             let mut s = state_clone.lock().await;
             let msg = if s.count == 1 {
-                format!("Clipboard received from {}", s.last_sender.as_deref().unwrap_or("unknown"))
+                format!(
+                    "Clipboard received from {}",
+                    s.last_sender.as_deref().unwrap_or("unknown")
+                )
             } else {
                 format!("{} clipboard items received", s.count)
             };
@@ -60,7 +69,9 @@ mod tests {
     async fn single_arrival_emits_sender_name() {
         let msgs: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(vec![]));
         let m = Arc::clone(&msgs);
-        let b = NotificationBatcher::new(Duration::from_millis(50), move |msg| m.lock().unwrap().push(msg));
+        let b = NotificationBatcher::new(Duration::from_millis(50), move |msg| {
+            m.lock().unwrap().push(msg)
+        });
         b.feed("MacBook".into()).await;
         sleep(Duration::from_millis(100)).await;
         let msgs = msgs.lock().unwrap();
@@ -72,7 +83,9 @@ mod tests {
     async fn multiple_arrivals_collapse() {
         let msgs: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(vec![]));
         let m = Arc::clone(&msgs);
-        let b = NotificationBatcher::new(Duration::from_millis(100), move |msg| m.lock().unwrap().push(msg));
+        let b = NotificationBatcher::new(Duration::from_millis(100), move |msg| {
+            m.lock().unwrap().push(msg)
+        });
         b.feed("Mac".into()).await;
         b.feed("Win".into()).await;
         b.feed("Lin".into()).await;
@@ -86,11 +99,17 @@ mod tests {
     async fn debounce_resets_on_each_arrival() {
         let msgs: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(vec![]));
         let m = Arc::clone(&msgs);
-        let b = NotificationBatcher::new(Duration::from_millis(100), move |msg| m.lock().unwrap().push(msg));
+        let b = NotificationBatcher::new(Duration::from_millis(100), move |msg| {
+            m.lock().unwrap().push(msg)
+        });
         b.feed("A".into()).await;
         sleep(Duration::from_millis(80)).await;
         b.feed("B".into()).await; // resets timer
         sleep(Duration::from_millis(80)).await;
-        assert_eq!(msgs.lock().unwrap().len(), 0, "timer should not have fired yet");
+        assert_eq!(
+            msgs.lock().unwrap().len(),
+            0,
+            "timer should not have fired yet"
+        );
     }
 }

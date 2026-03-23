@@ -1,8 +1,11 @@
+use crate::{
+    backend::SyncBackend,
+    types::{InboundMessage, SyncStatus},
+};
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, Duration};
 use tokio_util::sync::CancellationToken;
-use crate::{backend::SyncBackend, types::{InboundMessage, SyncStatus}};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
