@@ -58,3 +58,21 @@ tasks:
       - task: lint
       - task: check
       - task: test
+
+  build:macos:
+    desc: Build for macOS Apple Silicon (DMG) — CI use
+    cmds:
+      - npm ci
+      - npx tauri build --bundles dmg
+
+  build:linux:native:
+    desc: Build for Linux AMD64 (AppImage) — CI use, no Docker required
+    cmds:
+      - npm ci
+      - npx tauri build --bundles appimage
+
+  build:windows:native:
+    desc: Build for Windows AMD64 (NSIS installer + standalone exe) — CI use
+    cmds:
+      - npm ci
+      - npx tauri build --bundles nsis
