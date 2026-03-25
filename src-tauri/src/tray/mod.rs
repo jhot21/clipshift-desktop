@@ -103,6 +103,18 @@ impl TrayHandle {
             .build()
             {
                 let _ = w.set_focus();
+                // On Linux, WebKitGTK's GPU process fails to initialize EGL in some
+                // configurations (e.g. Bazzite/KDE), leaving the window blank. Disabling
+                // hardware acceleration forces Cairo/pixman software rendering instead.
+                #[cfg(target_os = "linux")]
+                let _ = w.with_webview(|webview| {
+                    use webkit2gtk::prelude::WebViewExt;
+                    if let Some(settings) = webview.inner().settings() {
+                        settings.set_hardware_acceleration_policy(
+                            webkit2gtk::HardwareAccelerationPolicy::Never,
+                        );
+                    }
+                });
             }
         }
     }

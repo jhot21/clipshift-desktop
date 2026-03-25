@@ -76,3 +76,49 @@ tasks:
     cmds:
       - npm ci
       - npx tauri build --bundles nsis
+
+  version:
+    desc: "Bump version in package.json, tauri.conf.json, and Cargo.toml. Usage: task version -- <new-version>"
+    vars:
+      VERSION: '{{.CLI_ARGS | default "0.0.0"}}'
+    cmds:
+      - npm version "{{.VERSION}}" --no-git-tag-version
+      - |
+        python3 <<'PYEOF'
+        import json, re, os
+        v = "{{.VERSION}}"
+        with open('src-tauri/tauri.conf.json') as f: d = json.load(f)
+        d['version'] = v
+        with open('src-tauri/tauri.conf.json', 'w') as f:
+            json.dump(d, f, indent=2)
+            f.write('\n')
+        with open('src-tauri/Cargo.toml') as f: s = f.read()
+        s = re.sub(r'^version = "[^"]*"', f'version = "{v}"', s, count=1, flags=re.MULTILINE)
+        with open('src-tauri/Cargo.toml', 'w') as f: f.write(s)
+        PYEOF
+
+  version:tag:
+    vars:
+      VERSION:
+        sh: python3 -c "import json; print(json.load(open('package.json'))['version'])"
+    desc: "Commit version bump and create a git tag. Run after 'task version -- <ver>' and 'task ci'."
+    cmds:
+      # - git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+      # - 'git commit -m "chore: bump version to {{.VERSION}}"'
+      - git tag "v{{.VERSION}}"
+      - git push origin "v{{.VERSION}}"
+  # tag:
+  #   desc: Tag the latest commit to VERSION and push to origin
+  #   cmds:
+  #     - git tag {{.VERSION}}
+  #     - git push origin {{.VERSION}}
+  #   requires:
+  #     vars: [VERSION]
+  #   status:
+  #     - task tags | grep {{.VERSION}}
+  # temp:
+  #   vars:
+  #     VERSION:
+  #       sh: python3 -c "import json; print(json.load(open('package.json'))['version'])"
+  #   cmds:
+  #     - echo "{{.VERSION}}"
