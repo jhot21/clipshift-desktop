@@ -1,0 +1,8 @@
+version: "3"
+
+tasks:
+  build:
+    desc: Build for macOS Apple Silicon (DMG)
+    cmds:
+      - npm ci
+      - npx tauri build --bundles dmg

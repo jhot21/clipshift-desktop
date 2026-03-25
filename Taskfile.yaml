@@ -1,13 +1,15 @@
 version: "3"
 
+includes:
+  native:
+    taskfile: ./Taskfile_{{OS}}.yaml
+    flatten: true
+    optional: true
+
 tasks:
   dev:
     desc: Start Tauri dev server (frontend + backend)
     cmd: tauri dev
-
-  build:
-    desc: Build the Tauri app for production
-    cmd: tauri build
 
   check:
     desc: Run Svelte type checking
@@ -51,6 +53,11 @@ tasks:
     dir: src-tauri
     cmd: cargo clean
 
+  lock:
+    desc: Generate Cargo.lock
+    dir: src-tauri
+    cmd: cargo generate-lockfile
+
   ci:
     desc: Run all checks (fmt, lint, svelte-check, tests)
     cmds:
@@ -58,24 +65,6 @@ tasks:
       - task: lint
       - task: check
       - task: test
-
-  build:macos:
-    desc: Build for macOS Apple Silicon (DMG) — CI use
-    cmds:
-      - npm ci
-      - npx tauri build --bundles dmg
-
-  build:linux:native:
-    desc: Build for Linux AMD64 (AppImage) — CI use, no Docker required
-    cmds:
-      - npm ci
-      - npx tauri build --bundles appimage
-
-  build:windows:native:
-    desc: Build for Windows AMD64 (NSIS installer + standalone exe) — CI use
-    cmds:
-      - npm ci
-      - npx tauri build --bundles nsis
 
   version:
     desc: "Bump version in package.json, tauri.conf.json, and Cargo.toml. Usage: task version -- <new-version>"
@@ -103,22 +92,8 @@ tasks:
         sh: python3 -c "import json; print(json.load(open('package.json'))['version'])"
     desc: "Commit version bump and create a git tag. Run after 'task version -- <ver>' and 'task ci'."
     cmds:
+      - task: lock
       - git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
       - 'git commit -m "chore: bump version to {{.VERSION}}"'
       - git tag "v{{.VERSION}}"
       - git push origin "v{{.VERSION}}"
-  # tag:
-  #   desc: Tag the latest commit to VERSION and push to origin
-  #   cmds:
-  #     - git tag {{.VERSION}}
-  #     - git push origin {{.VERSION}}
-  #   requires:
-  #     vars: [VERSION]
-  #   status:
-  #     - task tags | grep {{.VERSION}}
-  # temp:
-  #   vars:
-  #     VERSION:
-  #       sh: python3 -c "import json; print(json.load(open('package.json'))['version'])"
-  #   cmds:
-  #     - echo "{{.VERSION}}"

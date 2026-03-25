@@ -1,0 +1,8 @@
+version: "3"
+
+tasks:
+  build:
+    desc: Build for Windows AMD64 (NSIS installer + standalone exe)
+    cmds:
+      - npm ci
+      - npx tauri build --bundles nsis
