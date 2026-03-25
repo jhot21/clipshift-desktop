@@ -799,6 +799,7 @@ dependencies = [
  "chrono",
  "dark-light",
  "hostname",
+ "keyring",
  "log",
  "rand 0.8.5",
  "reqwest 0.12.28",
