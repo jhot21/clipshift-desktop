@@ -108,7 +108,7 @@ impl TrayHandle {
                 // hardware acceleration forces Cairo/pixman software rendering instead.
                 #[cfg(target_os = "linux")]
                 let _ = w.with_webview(|webview| {
-                    use webkit2gtk::WebViewExt;
+                    use webkit2gtk::{SettingsExt, WebViewExt};
                     if let Some(settings) = webview.inner().settings() {
                         settings.set_hardware_acceleration_policy(
                             webkit2gtk::HardwareAccelerationPolicy::Never,

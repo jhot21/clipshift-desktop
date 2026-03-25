@@ -103,8 +103,8 @@ tasks:
         sh: python3 -c "import json; print(json.load(open('package.json'))['version'])"
     desc: "Commit version bump and create a git tag. Run after 'task version -- <ver>' and 'task ci'."
     cmds:
-      # - git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
-      # - 'git commit -m "chore: bump version to {{.VERSION}}"'
+      - git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+      - 'git commit -m "chore: bump version to {{.VERSION}}"'
       - git tag "v{{.VERSION}}"
       - git push origin "v{{.VERSION}}"
   # tag:
