@@ -94,7 +94,7 @@ Runtime config is stored at:
 | Platform | Path |
 |----------|------|
 | macOS | `~/Library/Application Support/me.jhot.clipshift/config.toml` |
-| Linux | `~/.config/me.jhot.clipshift/config.toml` |
+| Linux | `~/.local/share/me.jhot.clipshift/config.toml` |
 | Windows | `%APPDATA%\me.jhot.clipshift\config.toml` |
 
 Logs are written to:
