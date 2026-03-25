@@ -85,6 +85,21 @@ fn read_log_level_from_config() -> log::LevelFilter {
 pub fn run() {
     let log_level = read_log_level_from_config();
 
+    #[cfg(debug_assertions)]
+    let log_builder = tauri_plugin_log::Builder::new()
+        .target(tauri_plugin_log::Target::new(
+            tauri_plugin_log::TargetKind::LogDir {
+                file_name: Some("clipshift-desktop".into()),
+            },
+        ))
+        .max_file_size(5_000_000)
+        .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
+        .level(log_level)
+        .target(tauri_plugin_log::Target::new(
+            tauri_plugin_log::TargetKind::Stdout,
+        ));
+
+    #[cfg(not(debug_assertions))]
     let log_builder = tauri_plugin_log::Builder::new()
         .target(tauri_plugin_log::Target::new(
             tauri_plugin_log::TargetKind::LogDir {
@@ -94,14 +109,6 @@ pub fn run() {
         .max_file_size(5_000_000)
         .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
         .level(log_level);
-
-    // Only emit to stdout in debug builds
-    #[cfg(debug_assertions)]
-    {
-        log_builder = log_builder.target(tauri_plugin_log::Target::new(
-            tauri_plugin_log::TargetKind::Stdout,
-        ));
-    }
 
     tauri::Builder::default()
         .plugin(log_builder.build())
