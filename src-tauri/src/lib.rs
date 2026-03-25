@@ -85,7 +85,7 @@ fn read_log_level_from_config() -> log::LevelFilter {
 pub fn run() {
     let log_level = read_log_level_from_config();
 
-    let mut log_builder = tauri_plugin_log::Builder::new()
+    let log_builder = tauri_plugin_log::Builder::new()
         .target(tauri_plugin_log::Target::new(
             tauri_plugin_log::TargetKind::LogDir {
                 file_name: Some("clipshift-desktop".into()),
