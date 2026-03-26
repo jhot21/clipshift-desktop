@@ -1,10 +1,21 @@
-use crate::types::SyncStatus;
+use crate::types::{InboundMessage, SyncStatus};
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{TrayIcon, TrayIconBuilder},
     AppHandle, Manager,
 };
+
+fn format_last_received_label(msg: &InboundMessage) -> String {
+    if let Some(ts) = msg.timestamp {
+        use chrono::{Local, TimeZone};
+        if let chrono::LocalResult::Single(dt) = Local.timestamp_millis_opt(ts) {
+            let time_str = dt.format("%-I:%M %p").to_string();
+            return format!("From {} · {}", msg.device_name, time_str);
+        }
+    }
+    format!("From {}", msg.device_name)
+}
 
 pub struct TrayHandle {
     tray: TrayIcon,
@@ -77,6 +88,60 @@ impl TrayHandle {
             .show();
     }
 
+    /// Rebuilds and sets the tray menu to reflect current pause state and last received message.
+    /// Call this whenever pause state or last_received changes.
+    pub fn rebuild_menu(&self, paused: bool, last: Option<&InboundMessage>) -> tauri::Result<()> {
+        use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+
+        let open = MenuItem::with_id(&self.app, "open", "Open Settings", true, None::<&str>)?;
+        let pause_label = if paused { "Resume Sync" } else { "Pause Sync" };
+        let toggle = MenuItem::with_id(&self.app, "pause", pause_label, true, None::<&str>)?;
+        let sep1 = PredefinedMenuItem::separator(&self.app)?;
+        let quit = MenuItem::with_id(&self.app, "quit", "Quit", true, None::<&str>)?;
+
+        if !paused {
+            let menu = Menu::with_items(&self.app, &[&open, &toggle, &sep1, &quit])?;
+            self.tray.set_menu(Some(menu))?;
+            return Ok(());
+        }
+
+        // Paused menu
+        let send = MenuItem::with_id(
+            &self.app,
+            "send_clipboard",
+            "Send Clipboard",
+            true,
+            None::<&str>,
+        )?;
+        let set = MenuItem::with_id(
+            &self.app,
+            "set_clipboard",
+            "Set Clipboard",
+            last.is_some(),
+            None::<&str>,
+        )?;
+        let sep2 = PredefinedMenuItem::separator(&self.app)?;
+
+        if let Some(msg) = last {
+            let label = format_last_received_label(msg);
+            let info =
+                MenuItem::with_id(&self.app, "last_received_info", &label, false, None::<&str>)?;
+            let menu = Menu::with_items(
+                &self.app,
+                &[&open, &toggle, &sep1, &send, &set, &info, &sep2, &quit],
+            )?;
+            self.tray.set_menu(Some(menu))?;
+        } else {
+            let menu = Menu::with_items(
+                &self.app,
+                &[&open, &toggle, &sep1, &send, &set, &sep2, &quit],
+            )?;
+            self.tray.set_menu(Some(menu))?;
+        }
+
+        Ok(())
+    }
+
     pub fn open_settings(&self) {
         // Promote to Regular so the Dock icon appears before the window is visible.
         // The close handler in lib.rs restores Accessory when the window is dismissed.
@@ -117,6 +182,41 @@ impl TrayHandle {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::InboundMessage;
+
+    fn make_msg(device_name: &str, timestamp: Option<i64>) -> InboundMessage {
+        InboundMessage {
+            id: "test".into(),
+            device_name: device_name.into(),
+            device_id: None,
+            timestamp,
+            version: Some(1),
+            content_type: Some("text".into()),
+            content: "hello".into(),
+            encrypted: false,
+        }
+    }
+
+    #[test]
+    fn label_without_timestamp_shows_device_name_only() {
+        let msg = make_msg("MacBook", None);
+        let label = format_last_received_label(&msg);
+        assert_eq!(label, "From MacBook");
+    }
+
+    #[test]
+    fn label_with_timestamp_includes_time() {
+        let msg = make_msg("MacBook", Some(1711065600000)); // 2024-03-22 00:00:00 UTC
+        let label = format_last_received_label(&msg);
+        assert!(label.starts_with("From MacBook · "), "label was: {label}");
+        // Time portion varies by local timezone — just check format presence
+        assert!(label.contains(':'), "label was: {label}");
     }
 }
 
