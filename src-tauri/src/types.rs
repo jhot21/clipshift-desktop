@@ -8,7 +8,7 @@ pub enum ClipEvent {
 }
 
 /// Backend-agnostic inbound message — produced by a backend after parsing, consumed by SyncEngine.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct InboundMessage {
     pub id: String,
     pub device_name: String,

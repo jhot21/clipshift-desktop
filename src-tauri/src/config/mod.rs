@@ -9,6 +9,8 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub notifications_enabled: bool,
     #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
     pub backend: BackendConfig,
     #[serde(default)]
     pub crypto: CryptoConfig,
@@ -90,6 +92,7 @@ impl AppConfig {
             device_id: uuid::Uuid::new_v4().to_string(),
             device_name: device_name.into(),
             notifications_enabled: true,
+            paused: false,
             backend: BackendConfig::default(),
             crypto: CryptoConfig::default(),
             log_level: default_log_level_str(),
@@ -161,5 +164,32 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("# Log level:"));
         assert!(text.contains("me.jhot.clipshift"));
+    }
+
+    #[test]
+    fn paused_defaults_to_false_when_absent() {
+        // TOML without a paused key — simulates existing installs
+        let toml = r#"
+            device_id = "abc"
+            device_name = "Test"
+            notifications_enabled = true
+            log_level = "info"
+            [backend.ntfy]
+            host = "https://ntfy.sh"
+            topic = ""
+        "#;
+        let cfg: AppConfig = toml::from_str(toml).unwrap();
+        assert!(!cfg.paused);
+    }
+
+    #[test]
+    fn paused_round_trips() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut config = AppConfig::new_first_run("Test Device");
+        config.paused = true;
+        config.save(&path).unwrap();
+        let loaded = AppConfig::load(&path).unwrap().unwrap();
+        assert!(loaded.paused);
     }
 }
