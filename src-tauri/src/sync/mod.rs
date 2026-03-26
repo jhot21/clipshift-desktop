@@ -34,6 +34,8 @@ pub struct SyncEngine {
     pub(crate) app: AppHandle,
     /// Tracks the last value written by inbound sync so the clipboard poller can skip it.
     pub(crate) last_written: Arc<Mutex<String>>,
+    /// Last inbound message (possibly encrypted). Updated even when paused.
+    pub(crate) last_received: Arc<Mutex<Option<InboundMessage>>>,
 }
 
 impl SyncEngine {

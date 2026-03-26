@@ -203,9 +203,12 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
     let config = Arc::new(RwLock::new(config));
     let shutdown = CancellationToken::new();
-    let paused = Arc::new(Mutex::new(false));
+    let initial_paused = config.read().await.paused;
+    let paused = Arc::new(Mutex::new(initial_paused));
     let last_written: Arc<tokio::sync::Mutex<String>> =
         Arc::new(tokio::sync::Mutex::new(String::new()));
+    let last_received: Arc<tokio::sync::Mutex<Option<InboundMessage>>> =
+        Arc::new(tokio::sync::Mutex::new(None));
     let (clip_tx, clip_rx) = mpsc::channel::<ClipEvent>(64);
     let (msg_tx, msg_rx) = mpsc::channel::<InboundMessage>(64);
     let (status_tx, status_rx) = watch::channel(SyncStatus::Disconnected);
@@ -253,12 +256,13 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         passphrase_fn,
         app: app.clone(),
         last_written: Arc::clone(&last_written),
+        last_received: Arc::clone(&last_received),
     };
 
     // Spawn tasks
     clipboard::spawn(
         app.clone(),
-        clip_tx,
+        clip_tx.clone(),
         Arc::clone(&last_written),
         shutdown.clone(),
     );
@@ -281,7 +285,17 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         paused: Arc::clone(&paused),
         tray: Arc::clone(&tray),
         backend: Arc::clone(&backend_shared),
+        last_received: Arc::clone(&last_received),
+        clip_tx: clip_tx.clone(),
+        last_written: Arc::clone(&last_written),
     });
+
+    if initial_paused {
+        tray.set_status(crate::types::SyncStatus::Paused);
+        if let Err(e) = tray.rebuild_menu(true, None) {
+            log::warn!("Failed to initialize paused tray menu: {e}");
+        }
+    }
 
     // Spawn engine
     tauri::async_runtime::spawn(engine.run());

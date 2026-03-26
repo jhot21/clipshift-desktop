@@ -53,6 +53,12 @@ pub struct AppState {
     pub tray: Arc<TrayHandle>,
     /// Active backend — updated by save_backend to pick up new host/topic/token.
     pub backend: Arc<RwLock<Arc<dyn crate::backend::SyncBackend>>>,
+    /// Last inbound message received (possibly encrypted). None until first message.
+    pub last_received: Arc<Mutex<Option<InboundMessage>>>,
+    /// Channel to send ClipEvents (including ForceSend) directly to SyncEngine.
+    pub clip_tx: mpsc::Sender<crate::types::ClipEvent>,
+    /// Last text written by inbound sync — shared with clipboard poller to suppress echo.
+    pub last_written: Arc<tokio::sync::Mutex<String>>,
 }
 
 #[tauri::command]
@@ -269,7 +275,7 @@ pub async fn toggle_pause(state: State<'_, AppState>) -> Result<bool, String> {
     Ok(new_state)
 }
 
-fn save_config_to_disk(cfg: &AppConfig, app: &AppHandle) -> Result<(), String> {
+pub(crate) fn save_config_to_disk(cfg: &AppConfig, app: &AppHandle) -> Result<(), String> {
     use tauri::Manager;
     let path = app
         .path()
