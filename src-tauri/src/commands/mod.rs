@@ -58,7 +58,7 @@ pub struct AppState {
     /// Channel to send ClipEvents (including ForceSend) directly to SyncEngine.
     pub clip_tx: mpsc::Sender<crate::types::ClipEvent>,
     /// Last text written by inbound sync — shared with clipboard poller to suppress echo.
-    pub last_written: Arc<tokio::sync::Mutex<String>>,
+    pub last_written: Arc<Mutex<String>>,
 }
 
 #[tauri::command]
