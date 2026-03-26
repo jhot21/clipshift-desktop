@@ -169,6 +169,9 @@ impl SyncEngine {
             return;
         }
 
+        // Store as last received (before paused check — always updated regardless of pause state)
+        *self.last_received.lock().await = Some(msg.clone());
+
         // 4. Decrypt or use content directly
         let text = if msg.encrypted {
             match (self.passphrase_fn)() {
@@ -200,6 +203,16 @@ impl SyncEngine {
         } else {
             msg.content.clone()
         };
+
+        // Check paused: update menu label but don't write clipboard or notify
+        let is_paused = *self.paused.lock().await;
+        if is_paused {
+            let last = self.last_received.lock().await;
+            if let Err(e) = self.tray.rebuild_menu(true, last.as_ref()) {
+                log::warn!("Failed to rebuild tray menu after inbound message: {e}");
+            }
+            return;
+        }
 
         // 5. Write clipboard
         use tauri_plugin_clipboard_manager::ClipboardExt;
