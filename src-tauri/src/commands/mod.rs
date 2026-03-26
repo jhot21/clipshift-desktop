@@ -286,7 +286,7 @@ pub async fn toggle_pause(state: State<'_, AppState>, app: AppHandle) -> Result<
     state.tray.set_status(if new_state {
         SyncStatus::Paused
     } else {
-        SyncStatus::Connected
+        state.status_tx.borrow().clone()
     });
 
     Ok(new_state)

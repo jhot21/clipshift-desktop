@@ -253,7 +253,7 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
                 state.tray.set_status(if new_state {
                     crate::types::SyncStatus::Paused
                 } else {
-                    crate::types::SyncStatus::Connected
+                    state.status_tx.borrow().clone()
                 });
             });
         }
