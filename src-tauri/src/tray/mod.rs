@@ -91,8 +91,6 @@ impl TrayHandle {
     /// Rebuilds and sets the tray menu to reflect current pause state and last received message.
     /// Call this whenever pause state or last_received changes.
     pub fn rebuild_menu(&self, paused: bool, last: Option<&InboundMessage>) -> tauri::Result<()> {
-        use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-
         let open = MenuItem::with_id(&self.app, "open", "Open Settings", true, None::<&str>)?;
         let pause_label = if paused { "Resume Sync" } else { "Pause Sync" };
         let toggle = MenuItem::with_id(&self.app, "pause", pause_label, true, None::<&str>)?;
@@ -188,7 +186,6 @@ impl TrayHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::InboundMessage;
 
     fn make_msg(device_name: &str, timestamp: Option<i64>) -> InboundMessage {
         InboundMessage {
