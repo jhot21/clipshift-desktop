@@ -261,17 +261,34 @@ pub async fn test_connection(
 }
 
 #[tauri::command]
-pub async fn toggle_pause(state: State<'_, AppState>) -> Result<bool, String> {
+pub async fn toggle_pause(state: State<'_, AppState>, app: AppHandle) -> Result<bool, String> {
     let mut paused = state.paused.lock().await;
     *paused = !*paused;
     let new_state = *paused;
     drop(paused);
+
     log::debug!("Command: toggle_pause new_state={}", new_state);
+
+    // Persist to config
+    {
+        let mut cfg = state.config.write().await;
+        cfg.paused = new_state;
+        save_config_to_disk(&cfg, &app)?;
+    }
+
+    // Rebuild menu and update tooltip
+    let last = state.last_received.lock().await;
+    if let Err(e) = state.tray.rebuild_menu(new_state, last.as_ref()) {
+        log::warn!("Failed to rebuild tray menu: {e}");
+    }
+    drop(last);
+
     state.tray.set_status(if new_state {
         SyncStatus::Paused
     } else {
         SyncStatus::Connected
     });
+
     Ok(new_state)
 }
 

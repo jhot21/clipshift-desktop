@@ -226,8 +226,6 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
         }
         "pause" => {
             let app = app.clone();
-            // Route through AppState to ensure tray status is updated in sync with the pause flip.
-            // Using the same path as the toggle_pause Tauri command avoids duplicate logic.
             tauri::async_runtime::spawn(async move {
                 use crate::commands::AppState;
                 let state = app.state::<AppState>();
@@ -235,6 +233,23 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
                 *paused = !*paused;
                 let new_state = *paused;
                 drop(paused);
+
+                // Persist to config
+                {
+                    let mut cfg = state.config.write().await;
+                    cfg.paused = new_state;
+                    if let Err(e) = crate::commands::save_config_to_disk(&cfg, &app) {
+                        log::warn!("Failed to save paused state: {e}");
+                    }
+                }
+
+                // Rebuild menu and update tooltip
+                let last = state.last_received.lock().await;
+                if let Err(e) = state.tray.rebuild_menu(new_state, last.as_ref()) {
+                    log::warn!("Failed to rebuild tray menu: {e}");
+                }
+                drop(last);
+
                 state.tray.set_status(if new_state {
                     crate::types::SyncStatus::Paused
                 } else {
