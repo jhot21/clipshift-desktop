@@ -5,10 +5,12 @@ use crate::clipboard::content::ClipboardContent;
 #[non_exhaustive]
 pub enum ClipEvent {
     Changed(ClipboardContent),
+    /// Bypasses the paused guard — used by "Send Clipboard" tray menu action.
+    ForceSend(ClipboardContent),
 }
 
 /// Backend-agnostic inbound message — produced by a backend after parsing, consumed by SyncEngine.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct InboundMessage {
     pub id: String,
     pub device_name: String,

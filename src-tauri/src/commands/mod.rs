@@ -53,6 +53,12 @@ pub struct AppState {
     pub tray: Arc<TrayHandle>,
     /// Active backend — updated by save_backend to pick up new host/topic/token.
     pub backend: Arc<RwLock<Arc<dyn crate::backend::SyncBackend>>>,
+    /// Last inbound message received (possibly encrypted). None until first message.
+    pub last_received: Arc<Mutex<Option<InboundMessage>>>,
+    /// Channel to send ClipEvents (including ForceSend) directly to SyncEngine.
+    pub clip_tx: mpsc::Sender<crate::types::ClipEvent>,
+    /// Last text written by inbound sync — shared with clipboard poller to suppress echo.
+    pub last_written: Arc<Mutex<String>>,
 }
 
 #[tauri::command]
@@ -255,21 +261,38 @@ pub async fn test_connection(
 }
 
 #[tauri::command]
-pub async fn toggle_pause(state: State<'_, AppState>) -> Result<bool, String> {
+pub async fn toggle_pause(state: State<'_, AppState>, app: AppHandle) -> Result<bool, String> {
     let mut paused = state.paused.lock().await;
     *paused = !*paused;
     let new_state = *paused;
     drop(paused);
+
     log::debug!("Command: toggle_pause new_state={}", new_state);
+
+    // Persist to config
+    {
+        let mut cfg = state.config.write().await;
+        cfg.paused = new_state;
+        save_config_to_disk(&cfg, &app)?;
+    }
+
+    // Rebuild menu and update tooltip
+    let last = state.last_received.lock().await;
+    if let Err(e) = state.tray.rebuild_menu(new_state, last.as_ref()) {
+        log::warn!("Failed to rebuild tray menu: {e}");
+    }
+    drop(last);
+
     state.tray.set_status(if new_state {
         SyncStatus::Paused
     } else {
-        SyncStatus::Connected
+        state.status_tx.borrow().clone()
     });
+
     Ok(new_state)
 }
 
-fn save_config_to_disk(cfg: &AppConfig, app: &AppHandle) -> Result<(), String> {
+pub(crate) fn save_config_to_disk(cfg: &AppConfig, app: &AppHandle) -> Result<(), String> {
     use tauri::Manager;
     let path = app
         .path()

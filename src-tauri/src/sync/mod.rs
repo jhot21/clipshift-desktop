@@ -34,6 +34,8 @@ pub struct SyncEngine {
     pub(crate) app: AppHandle,
     /// Tracks the last value written by inbound sync so the clipboard poller can skip it.
     pub(crate) last_written: Arc<Mutex<String>>,
+    /// Last inbound message (possibly encrypted). Updated even when paused.
+    pub(crate) last_received: Arc<Mutex<Option<InboundMessage>>>,
 }
 
 impl SyncEngine {
@@ -52,10 +54,18 @@ impl SyncEngine {
     }
 
     async fn handle_clip(&mut self, event: ClipEvent) {
-        let ClipEvent::Changed(content) = event;
-        log::debug!("Clip event received: {} bytes", content.byte_len());
+        let (content, force) = match event {
+            ClipEvent::Changed(c) => (c, false),
+            ClipEvent::ForceSend(c) => (c, true),
+        };
 
-        if *self.paused.lock().await {
+        log::debug!(
+            "Clip event received: {} bytes (force={})",
+            content.byte_len(),
+            force
+        );
+
+        if !force && *self.paused.lock().await {
             return;
         }
         if content.byte_len() > 4096 {
@@ -105,7 +115,11 @@ impl SyncEngine {
             version: 1,
         };
 
-        log::debug!("Publishing outbound (encrypted={})", outbound.encrypted);
+        log::debug!(
+            "Publishing outbound (encrypted={} force={})",
+            outbound.encrypted,
+            force
+        );
         let backend = self.backend.read().await;
         match backend.publish(&outbound).await {
             Ok(id) => {
@@ -164,6 +178,20 @@ impl SyncEngine {
             &our_device_name,
         ) {
             log::debug!("Inbound dedup hit — skipping own message (id={})", msg.id);
+            return;
+        }
+
+        // Store as last received (before paused check — always updated regardless of pause state)
+        *self.last_received.lock().await = Some(msg.clone());
+
+        // Check paused: update menu label but don't decrypt, write clipboard, or notify.
+        // Must happen before decryption to avoid wasted crypto work and spurious passphrase errors.
+        let is_paused = *self.paused.lock().await;
+        if is_paused {
+            let last = self.last_received.lock().await;
+            if let Err(e) = self.tray.rebuild_menu(true, last.as_ref()) {
+                log::warn!("Failed to rebuild tray menu after inbound message: {e}");
+            }
             return;
         }
 
