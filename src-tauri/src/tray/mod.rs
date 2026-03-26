@@ -260,6 +260,86 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
         "quit" => {
             app.exit(0);
         }
+        "send_clipboard" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                use crate::clipboard::content::ClipboardContent;
+                use crate::commands::AppState;
+                use crate::types::ClipEvent;
+                use tauri_plugin_clipboard_manager::ClipboardExt;
+
+                let text = match app.clipboard().read_text() {
+                    Ok(t) if !t.is_empty() => t,
+                    _ => {
+                        log::debug!("Send Clipboard: clipboard empty or unreadable, skipping");
+                        return;
+                    }
+                };
+
+                let state = app.state::<AppState>();
+                let content = ClipboardContent::Text { data: text };
+                if let Err(e) = state.clip_tx.send(ClipEvent::ForceSend(content)).await {
+                    log::warn!("Send Clipboard: failed to send ForceSend event: {e}");
+                }
+            });
+        }
+        "set_clipboard" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                use crate::commands::AppState;
+                use crate::crypto;
+                use tauri_plugin_clipboard_manager::ClipboardExt;
+
+                let state = app.state::<AppState>();
+                let last = state.last_received.lock().await;
+                let msg = match last.as_ref() {
+                    Some(m) => m.clone(),
+                    None => return, // disabled item — shouldn't be reachable
+                };
+                drop(last);
+
+                let text = if msg.encrypted {
+                    use tauri_plugin_keyring::KeyringExt;
+                    match app
+                        .keyring()
+                        .get_password("clipshift", "clipshift.passphrase")
+                        .ok()
+                        .flatten()
+                    {
+                        None => {
+                            state.tray.show_notification(
+                                "ClipSHIFT",
+                                "Clipboard sync failed — check your passphrase",
+                            );
+                            return;
+                        }
+                        Some(p) => match crypto::decrypt(&msg.content, &p) {
+                            Ok(bytes) => match String::from_utf8(bytes) {
+                                Ok(s) => s,
+                                Err(e) => {
+                                    log::error!("Set Clipboard decrypt: invalid UTF-8: {e}");
+                                    return;
+                                }
+                            },
+                            Err(e) => {
+                                log::error!("Set Clipboard decrypt: {e}");
+                                state.tray.show_notification(
+                                    "ClipSHIFT",
+                                    "Clipboard sync failed — check your passphrase",
+                                );
+                                return;
+                            }
+                        },
+                    }
+                } else {
+                    msg.content.clone()
+                };
+
+                let _ = app.clipboard().write_text(text.clone());
+                *state.last_written.lock().await = text;
+                log::debug!("Set Clipboard: applied last received message");
+            });
+        }
         _ => {}
     }
 }
