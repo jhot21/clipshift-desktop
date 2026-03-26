@@ -54,10 +54,18 @@ impl SyncEngine {
     }
 
     async fn handle_clip(&mut self, event: ClipEvent) {
-        let ClipEvent::Changed(content) = event;
-        log::debug!("Clip event received: {} bytes", content.byte_len());
+        let (content, force) = match event {
+            ClipEvent::Changed(c) => (c, false),
+            ClipEvent::ForceSend(c) => (c, true),
+        };
 
-        if *self.paused.lock().await {
+        log::debug!(
+            "Clip event received: {} bytes (force={})",
+            content.byte_len(),
+            force
+        );
+
+        if !force && *self.paused.lock().await {
             return;
         }
         if content.byte_len() > 4096 {
@@ -107,7 +115,11 @@ impl SyncEngine {
             version: 1,
         };
 
-        log::debug!("Publishing outbound (encrypted={})", outbound.encrypted);
+        log::debug!(
+            "Publishing outbound (encrypted={} force={})",
+            outbound.encrypted,
+            force
+        );
         let backend = self.backend.read().await;
         match backend.publish(&outbound).await {
             Ok(id) => {
