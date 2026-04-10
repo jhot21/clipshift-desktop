@@ -3,7 +3,7 @@ pub mod sse;
 use self::sse::{JsonStreamParser, ParsedEvent};
 use crate::backend::SyncBackend;
 use crate::error::AppError;
-use crate::types::{InboundContent, InboundMessage, OutboundMessage};
+use crate::types::{Compression, InboundContent, InboundMessage, OutboundMessage, OutboundPayload};
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::Serialize;
@@ -67,14 +67,8 @@ impl NtfyBackend {
             .map_err(|e| AppError::Backend(e.to_string()))?;
         Ok(bytes.to_vec())
     }
-}
 
-#[async_trait]
-impl SyncBackend for NtfyBackend {
-    async fn publish(&self, msg: &OutboundMessage) -> Result<String, AppError> {
-        let url = format!("{}/", self.host.trim_end_matches('/'));
-        log::debug!("Publish request: url={}", url);
-
+    fn build_tags(msg: &OutboundMessage, extra: Option<&str>) -> Vec<String> {
         let mut tags = vec![
             format!("v:{}", msg.version),
             format!("did:{}", msg.device_id),
@@ -84,35 +78,106 @@ impl SyncBackend for NtfyBackend {
         if msg.encrypted {
             tags.push("encrypted".into());
         }
-
-        let payload = NtfyPublishPayload {
-            topic: &self.topic,
-            title: &msg.device_name,
-            message: &msg.content,
-            tags,
-            priority: 3,
-        };
-
-        let req = self.apply_auth(self.client.post(&url).json(&payload));
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| AppError::Backend(e.to_string()))?;
-        log::debug!("Publish response: status={}", resp.status());
-        if !resp.status().is_success() {
-            return Err(AppError::Backend(format!(
-                "ntfy returned {}",
-                resp.status()
-            )));
+        if let Some(e) = extra {
+            tags.push(e.to_string());
         }
-        let body: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| AppError::Backend(e.to_string()))?;
-        body["id"]
-            .as_str()
-            .map(String::from)
-            .ok_or_else(|| AppError::Backend("missing id in ntfy response".into()))
+        tags
+    }
+}
+
+#[async_trait]
+impl SyncBackend for NtfyBackend {
+    async fn publish(&self, msg: &OutboundMessage) -> Result<String, AppError> {
+        match &msg.payload {
+            OutboundPayload::Body(content) => {
+                // Small text: JSON POST
+                let url = format!("{}/", self.host.trim_end_matches('/'));
+                log::debug!("Publish body request: url={}", url);
+
+                let tags = Self::build_tags(msg, None);
+                let payload = NtfyPublishPayload {
+                    topic: &self.topic,
+                    title: &msg.device_name,
+                    message: content,
+                    tags,
+                    priority: 3,
+                };
+
+                let req = self.apply_auth(self.client.post(&url).json(&payload));
+                let resp = req
+                    .send()
+                    .await
+                    .map_err(|e| AppError::Backend(e.to_string()))?;
+                log::debug!("Publish body response: status={}", resp.status());
+                if !resp.status().is_success() {
+                    return Err(AppError::Backend(format!(
+                        "ntfy returned {}",
+                        resp.status()
+                    )));
+                }
+                let body: serde_json::Value = resp
+                    .json()
+                    .await
+                    .map_err(|e| AppError::Backend(e.to_string()))?;
+                body["id"]
+                    .as_str()
+                    .map(String::from)
+                    .ok_or_else(|| AppError::Backend("missing id in ntfy response".into()))
+            }
+
+            OutboundPayload::Attachment {
+                bytes,
+                filename,
+                compression,
+            } => {
+                // Large/binary content: binary PUT with metadata headers.
+                // Message header is set to "clipshift" (ntfy placeholder; receiver ignores it).
+                let url = format!("{}/{}", self.host.trim_end_matches('/'), self.topic);
+                log::debug!(
+                    "Publish attachment request: url={} filename={}",
+                    url,
+                    filename
+                );
+
+                let compression_tag = compression.as_ref().map(|c| match c {
+                    Compression::Zstd => "compression:zstd",
+                });
+                let tags = Self::build_tags(msg, compression_tag);
+                let tags_str = tags.join(",");
+
+                let req = self
+                    .client
+                    .put(&url)
+                    .header("Filename", filename.as_str())
+                    .header("Message", "clipshift")
+                    .header("Title", &msg.device_name)
+                    .header("Tags", tags_str)
+                    .header("Priority", "3")
+                    .header("Content-Type", "application/octet-stream")
+                    .body(bytes.clone());
+                let req = self.apply_auth(req);
+
+                let resp = req
+                    .send()
+                    .await
+                    .map_err(|e| AppError::Backend(e.to_string()))?;
+                log::debug!("Publish attachment response: status={}", resp.status());
+                if !resp.status().is_success() {
+                    return Err(AppError::Backend(format!(
+                        "ntfy returned {}",
+                        resp.status()
+                    )));
+                }
+                let body: serde_json::Value = resp
+                    .json()
+                    .await
+                    .map_err(|e| AppError::Backend(e.to_string()))?;
+                body["id"]
+                    .as_str()
+                    .map(String::from)
+                    .ok_or_else(|| AppError::Backend("missing id in ntfy response".into()))
+            }
+        }
     }
 
     /// Makes one SSE connection and streams events to `tx`.
@@ -190,5 +255,18 @@ fn inbound_message_from_event(event: ParsedEvent, content: InboundContent) -> In
         content,
         compressed: event.compressed,
         encrypted: event.encrypted,
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    /// Publish a large text attachment and verify it round-trips via subscribe.
+    /// Run with: cargo test -- --ignored integration_attachment_publish_subscribe
+    #[ignore]
+    #[tokio::test]
+    async fn integration_attachment_publish_subscribe() {
+        // TODO: set NTFY_HOST and NTFY_TOPIC env vars, publish a >3KB payload,
+        // subscribe and verify the attachment bytes match.
+        todo!()
     }
 }

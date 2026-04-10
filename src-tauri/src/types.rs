@@ -71,7 +71,7 @@ pub struct OutboundMessage {
     pub device_name: String,
     pub device_id: String,
     pub content_type: String,
-    pub content: String,
+    pub payload: OutboundPayload,
     pub encrypted: bool,
     pub timestamp: i64,
     pub version: u8,
@@ -143,7 +143,7 @@ mod tests {
             device_name: "MacBook".into(),
             device_id: "uuid-1".into(),
             content_type: "text".into(),
-            content: "hello".into(),
+            payload: OutboundPayload::Body("hello".into()),
             encrypted: false,
             timestamp: 1711065600000,
             version: 1,
@@ -151,5 +151,6 @@ mod tests {
         assert_eq!(msg.device_name, "MacBook");
         assert_eq!(msg.version, 1);
         assert_eq!(msg.content_type, "text");
+        assert!(matches!(&msg.payload, OutboundPayload::Body(s) if s == "hello"));
     }
 }
