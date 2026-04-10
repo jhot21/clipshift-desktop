@@ -20,6 +20,8 @@ pub enum CryptoError {
     UnknownVersion(u8),
     #[error("decryption failed")]
     DecryptionFailed,
+    #[error("encryption failed")]
+    EncryptionFailed,
     #[error("invalid base64: {0}")]
     Base64(#[from] base64::DecodeError),
     #[error("key derivation failed")]
