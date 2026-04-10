@@ -45,7 +45,7 @@ pub(crate) fn text_to_payload(
                 crypto::encrypt(data.as_bytes(), p).map_err(crate::error::AppError::Crypto)?;
             Ok((OutboundPayload::Body(enc), true))
         } else {
-            Ok((OutboundPayload::Body(data.to_string()), false))
+            Ok((OutboundPayload::Body(data.to_owned()), false))
         }
     } else {
         // Large text: compress first, then optionally encrypt to raw bytes, attach as file.
@@ -327,9 +327,20 @@ impl SyncEngine {
                     }
                 };
                 use tauri_plugin_clipboard_manager::ClipboardExt;
-                log::info!("Inbound sync applied ({} chars)", text.chars().count());
-                let _ = self.app.clipboard().write_text(text.clone());
-                *self.last_written.lock().await = text;
+                match self.app.clipboard().write_text(text.clone()) {
+                    Ok(()) => {
+                        log::info!("Inbound sync applied ({} chars)", text.chars().count());
+                        *self.last_written.lock().await = text;
+                    }
+                    Err(e) => {
+                        log::error!("Failed to write clipboard: {}", e);
+                        self.tray.set_status(SyncStatus::Error(format!(
+                            "Clipboard write failed: {}",
+                            e
+                        )));
+                        return;
+                    }
+                }
             }
             // future: Some("image") => { /* decode PNG bytes, write image to clipboard */ }
             // future: Some("files") => { /* unzip, write files to clipboard */ }
@@ -390,6 +401,24 @@ mod tests {
         let data = "a".repeat(3072);
         let (payload, _) = text_to_payload(&data, false, None).unwrap();
         assert!(matches!(payload, OutboundPayload::Body(_)));
+    }
+
+    #[test]
+    fn multibyte_text_at_threshold_produces_body() {
+        // "\u{00e9}" (é) is 2 UTF-8 bytes. 1536 copies = 3072 bytes = at threshold → Body.
+        let data = "\u{00e9}".repeat(1536);
+        assert_eq!(data.len(), 3072); // verify byte length, not char count
+        let (payload, _) = text_to_payload(&data, false, None).unwrap();
+        assert!(matches!(payload, OutboundPayload::Body(_)));
+    }
+
+    #[test]
+    fn multibyte_text_over_threshold_produces_attachment() {
+        // 1537 copies = 3074 bytes > threshold → Attachment.
+        let data = "\u{00e9}".repeat(1537);
+        assert!(data.len() > 3072);
+        let (payload, _) = text_to_payload(&data, false, None).unwrap();
+        assert!(matches!(payload, OutboundPayload::Attachment { .. }));
     }
 
     #[test]
