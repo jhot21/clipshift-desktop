@@ -142,7 +142,11 @@ impl SyncEngine {
 
         // Extension point: when image/file clipboard types are added,
         // add match arms here following the same pattern as Text.
-        let ClipboardContent::Text { data } = &content;
+        let data = match &content {
+            ClipboardContent::Text { data } => data,
+            // future: ClipboardContent::Image { .. } => { ... return; }
+            // future: ClipboardContent::Files { .. } => { ... return; }
+        };
 
         let passphrase = if crypto_enabled {
             match (self.passphrase_fn)() {

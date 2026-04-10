@@ -258,15 +258,3 @@ fn inbound_message_from_event(event: ParsedEvent, content: InboundContent) -> In
         encrypted: event.encrypted,
     }
 }
-
-#[cfg(test)]
-mod integration_tests {
-    /// Publish a large text attachment and verify it round-trips via subscribe.
-    /// Run with: cargo test -- --ignored integration_attachment_publish_subscribe
-    #[ignore = "requires live ntfy instance — set NTFY_HOST and NTFY_TOPIC env vars"]
-    #[tokio::test]
-    async fn integration_attachment_publish_subscribe() {
-        // TODO: set NTFY_HOST and NTFY_TOPIC env vars, publish a >3KB payload,
-        // subscribe and verify the attachment bytes match.
-    }
-}
