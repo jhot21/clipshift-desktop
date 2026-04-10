@@ -1,19 +1,37 @@
-use crate::types::InboundMessage;
+use crate::types::Compression;
 
-/// Parses a raw JSON stream into InboundMessage values.
-/// Handles line-buffering and produces parsed messages with all metadata tags.
-pub struct JsonStreamParser {
+/// Module-internal parsed event — carries attachment URL separately so the
+/// subscribe loop can download bytes before constructing InboundMessage.
+#[derive(Debug)]
+pub(crate) struct ParsedEvent {
+    pub(crate) id: String,
+    pub(crate) device_name: String,
+    pub(crate) device_id: Option<String>,
+    pub(crate) timestamp: Option<i64>,
+    pub(crate) version: Option<u8>,
+    pub(crate) content_type: Option<String>,
+    /// Message body text. None when an attachment is present (body is ntfy placeholder text).
+    pub(crate) body: Option<String>,
+    /// ntfy attachment URL to download. None for body-only messages.
+    pub(crate) attachment_url: Option<String>,
+    pub(crate) compressed: Option<Compression>,
+    pub(crate) encrypted: bool,
+}
+
+/// Parses a raw JSON stream into ParsedEvent values.
+/// Handles line-buffering and produces parsed events with all metadata tags.
+pub(crate) struct JsonStreamParser {
     buffer: String,
 }
 
 impl JsonStreamParser {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             buffer: String::new(),
         }
     }
 
-    pub fn push(&mut self, chunk: &[u8]) -> Vec<InboundMessage> {
+    pub(crate) fn push(&mut self, chunk: &[u8]) -> Vec<ParsedEvent> {
         let text = match std::str::from_utf8(chunk) {
             Ok(t) => t,
             Err(_) => return vec![],
@@ -39,7 +57,7 @@ impl Default for JsonStreamParser {
     }
 }
 
-fn parse_line(line: &str) -> Option<InboundMessage> {
+fn parse_line(line: &str) -> Option<ParsedEvent> {
     let json: serde_json::Value = serde_json::from_str(line).ok()?;
     let event_type = json["event"].as_str().unwrap_or("message");
     if event_type != "message" {
@@ -54,11 +72,22 @@ fn parse_line(line: &str) -> Option<InboundMessage> {
             return None;
         }
     };
-    let content = match json["message"].as_str().filter(|s| !s.is_empty()) {
-        Some(m) => m.to_string(),
-        None => {
-            log::debug!("Skipping message id={} (empty message)", id);
-            return None;
+
+    // Attachment detection: if present, attachment is the authoritative content source.
+    // The message body is ntfy placeholder text and should be ignored.
+    let attachment_url = json["attachment"]["url"].as_str().map(String::from);
+    let has_attachment = attachment_url.is_some();
+
+    // For body-only messages, skip if the message field is empty.
+    let body = if has_attachment {
+        None // body is ntfy placeholder — ignored
+    } else {
+        match json["message"].as_str().filter(|s| !s.is_empty()) {
+            Some(m) => Some(m.to_string()),
+            None => {
+                log::debug!("Skipping message id={} (empty message, no attachment)", id);
+                return None;
+            }
         }
     };
 
@@ -76,6 +105,7 @@ fn parse_line(line: &str) -> Option<InboundMessage> {
     let mut version: Option<u8> = None;
     let mut content_type: Option<String> = None;
     let mut encrypted = false;
+    let mut compressed: Option<Compression> = None;
 
     for tag in &tags {
         if tag == "encrypted" {
@@ -88,25 +118,36 @@ fn parse_line(line: &str) -> Option<InboundMessage> {
             version = v.parse::<u8>().ok();
         } else if let Some(v) = tag.strip_prefix("type:") {
             content_type = Some(v.to_string());
+        } else if let Some(v) = tag.strip_prefix("compression:") {
+            compressed = match v {
+                "zstd" => Some(Compression::Zstd),
+                other => {
+                    log::debug!("Unknown compression algorithm: {}", other);
+                    None
+                }
+            };
         }
     }
 
     log::debug!(
-        "Parsed inbound: id={} encrypted={} device_id={:?} content_len={}",
+        "Parsed inbound: id={} encrypted={} device_id={:?} has_attachment={} compressed={:?}",
         id,
         encrypted,
         device_id,
-        content.len()
+        has_attachment,
+        compressed
     );
 
-    Some(InboundMessage {
+    Some(ParsedEvent {
         id,
         device_name,
         device_id,
         timestamp,
         version,
         content_type,
-        content,
+        body,
+        attachment_url,
+        compressed,
         encrypted,
     })
 }
@@ -151,6 +192,36 @@ mod tests {
         format!("{}\n", line).into_bytes()
     }
 
+    fn attachment_json_line(
+        id: &str,
+        title: &str,
+        attachment_url: &str,
+        compressed: bool,
+    ) -> Vec<u8> {
+        let mut tags = vec![
+            "v:1".to_string(),
+            "did:uuid".to_string(),
+            "type:text".to_string(),
+            "ts:0".to_string(),
+        ];
+        if compressed {
+            tags.push("compression:zstd".into());
+        }
+        let line = serde_json::json!({
+            "id": id, "event": "message", "topic": "test",
+            "title": title,
+            "message": "clipshift",
+            "tags": tags,
+            "attachment": {
+                "name": "clipshift.txt",
+                "url": attachment_url,
+                "size": 100,
+                "expires": 9_999_999
+            }
+        });
+        format!("{}\n", line).into_bytes()
+    }
+
     #[test]
     fn parses_plain_message_with_all_tags() {
         let mut p = JsonStreamParser::new();
@@ -169,7 +240,8 @@ mod tests {
         let e = events.remove(0);
         assert_eq!(e.id, "abc");
         assert_eq!(e.device_name, "MacBook");
-        assert_eq!(e.content, "hello world");
+        assert_eq!(e.body.as_deref(), Some("hello world"));
+        assert!(e.attachment_url.is_none());
         assert!(!e.encrypted);
         assert_eq!(
             e.device_id.as_deref(),
@@ -178,6 +250,7 @@ mod tests {
         assert_eq!(e.timestamp, Some(1711065600000));
         assert_eq!(e.version, Some(1));
         assert_eq!(e.content_type.as_deref(), Some("text"));
+        assert!(matches!(e.compressed, None));
     }
 
     #[test]
@@ -196,7 +269,7 @@ mod tests {
         let mut events = p.push(&bytes);
         assert_eq!(events.len(), 1);
         let e = events.remove(0);
-        assert_eq!(e.content, "dGVzdA==");
+        assert_eq!(e.body.as_deref(), Some("dGVzdA=="));
         assert!(e.encrypted);
         assert_eq!(e.device_id.as_deref(), Some("uuid-2"));
     }
@@ -251,6 +324,7 @@ mod tests {
         assert!(e.version.is_none());
         assert!(e.content_type.is_none());
         assert!(!e.encrypted);
+        assert!(matches!(e.compressed, None));
     }
 
     #[test]
@@ -276,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_message_skipped() {
+    fn empty_message_without_attachment_skipped() {
         let mut p = JsonStreamParser::new();
         let bytes = minimal_json_line("id1", "Dev", "");
         assert!(p.push(&bytes).is_empty());
@@ -298,6 +372,66 @@ mod tests {
         assert!(p.push(a).is_empty());
         let events = p.push(b);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].content, "hello");
+        assert_eq!(events[0].body.as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn attachment_message_extracts_url_and_compression() {
+        let mut p = JsonStreamParser::new();
+        let bytes = attachment_json_line("id1", "MacBook", "https://ntfy.sh/file/abc.txt", true);
+        let events = p.push(&bytes);
+        assert_eq!(events.len(), 1);
+        let e = &events[0];
+        assert_eq!(e.id, "id1");
+        assert_eq!(e.device_name, "MacBook");
+        assert_eq!(
+            e.attachment_url.as_deref(),
+            Some("https://ntfy.sh/file/abc.txt")
+        );
+        assert!(e.body.is_none());
+        assert!(matches!(e.compressed, Some(Compression::Zstd)));
+        assert!(!e.encrypted);
+    }
+
+    #[test]
+    fn attachment_with_empty_message_body_not_skipped() {
+        let mut p = JsonStreamParser::new();
+        let line = serde_json::json!({
+            "id": "id1", "event": "message", "topic": "test",
+            "title": "Dev", "message": "",
+            "tags": [],
+            "attachment": {
+                "name": "clipshift.txt",
+                "url": "https://ntfy.sh/file/empty.txt",
+                "size": 10,
+                "expires": 9_999_999
+            }
+        });
+        let bytes = format!("{}\n", line).into_bytes();
+        let events = p.push(&bytes);
+        assert_eq!(
+            events.len(),
+            1,
+            "attachment message must not be skipped even with empty body"
+        );
+        assert!(events[0].attachment_url.is_some());
+    }
+
+    #[test]
+    fn compression_zstd_tag_parsed() {
+        let mut p = JsonStreamParser::new();
+        let bytes = attachment_json_line("id1", "Dev", "https://example.com/f", true);
+        let events = p.push(&bytes);
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0].compressed, Some(Compression::Zstd)));
+    }
+
+    #[test]
+    fn no_compression_tag_means_none() {
+        let mut p = JsonStreamParser::new();
+        let bytes = attachment_json_line("id1", "Dev", "https://example.com/f", false);
+        let events = p.push(&bytes);
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0].compressed, None));
     }
 }

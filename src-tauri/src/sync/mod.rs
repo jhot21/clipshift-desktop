@@ -4,12 +4,13 @@ pub mod notification;
 use crate::{
     backend::SyncBackend,
     clipboard::content::ClipboardContent,
+    compression,
     config::AppConfig,
     crypto,
     sync::dedup::DedupGuard,
     sync::notification::NotificationBatcher,
     tray::TrayHandle,
-    types::{ClipEvent, InboundMessage, OutboundMessage, SyncStatus},
+    types::{ClipEvent, Compression, InboundContent, InboundMessage, OutboundMessage, SyncStatus},
 };
 use std::sync::Arc;
 use tauri::AppHandle;
@@ -138,10 +139,10 @@ impl SyncEngine {
 
     async fn handle_msg(&mut self, msg: InboundMessage) {
         log::debug!(
-            "Msg event received: id={} encrypted={} content_len={}",
+            "Msg event received: id={} encrypted={} compressed={:?}",
             msg.id,
             msg.encrypted,
-            msg.content.len()
+            msg.compressed
         );
 
         // 1. Version check
@@ -152,20 +153,7 @@ impl SyncEngine {
             }
         }
 
-        // 2. Content type check
-        match msg.content_type.as_deref() {
-            None | Some("text") => {}
-            Some(t) => {
-                log::debug!(
-                    "Skipping message id={} — unsupported content type '{}'",
-                    msg.id,
-                    t
-                );
-                return;
-            }
-        }
-
-        // 3. Dedup check (before decryption to avoid wasted crypto work)
+        // 2. Dedup check (before decryption to avoid wasted crypto work)
         let (our_device_id, our_device_name) = {
             let cfg = self.config.read().await;
             (cfg.device_id.clone(), cfg.device_name.clone())
@@ -185,7 +173,6 @@ impl SyncEngine {
         *self.last_received.lock().await = Some(msg.clone());
 
         // Check paused: update menu label but don't decrypt, write clipboard, or notify.
-        // Must happen before decryption to avoid wasted crypto work and spurious passphrase errors.
         let is_paused = *self.paused.lock().await;
         if is_paused {
             let last = self.last_received.lock().await;
@@ -195,9 +182,9 @@ impl SyncEngine {
             return;
         }
 
-        // 4. Decrypt or use content directly
-        let text = if msg.encrypted {
-            match (self.passphrase_fn)() {
+        // 3. Decrypt (or pass through)
+        let plaintext_bytes: Vec<u8> = match (msg.content, msg.encrypted) {
+            (InboundContent::Body(s), true) => match (self.passphrase_fn)() {
                 None => {
                     self.tray.show_notification(
                         "ClipSHIFT",
@@ -205,16 +192,10 @@ impl SyncEngine {
                     );
                     return;
                 }
-                Some(p) => match crypto::decrypt(&msg.content, &p) {
-                    Ok(bytes) => match String::from_utf8(bytes) {
-                        Ok(s) => s,
-                        Err(e) => {
-                            log::error!("Decrypted bytes not valid UTF-8: {}", e);
-                            return;
-                        }
-                    },
+                Some(p) => match crypto::decrypt(&s, &p) {
+                    Ok(bytes) => bytes,
                     Err(e) => {
-                        log::error!("Decrypt: {}", e);
+                        log::error!("Decrypt body: {}", e);
                         self.tray.show_notification(
                             "ClipSHIFT",
                             "Clipboard sync failed — check your passphrase",
@@ -222,16 +203,69 @@ impl SyncEngine {
                         return;
                     }
                 },
-            }
-        } else {
-            msg.content.clone()
+            },
+            (InboundContent::Body(s), false) => s.into_bytes(),
+            (InboundContent::Attachment(b), true) => match (self.passphrase_fn)() {
+                None => {
+                    self.tray.show_notification(
+                        "ClipSHIFT",
+                        "Clipboard sync failed — check your passphrase",
+                    );
+                    return;
+                }
+                Some(p) => match crypto::decrypt_raw(&b, &p) {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        log::error!("Decrypt attachment: {}", e);
+                        self.tray.show_notification(
+                            "ClipSHIFT",
+                            "Clipboard sync failed — check your passphrase",
+                        );
+                        return;
+                    }
+                },
+            },
+            (InboundContent::Attachment(b), false) => b,
         };
 
-        // 5. Write clipboard
-        use tauri_plugin_clipboard_manager::ClipboardExt;
-        log::info!("Inbound sync applied ({} chars)", text.chars().count());
-        let _ = self.app.clipboard().write_text(text.clone());
-        *self.last_written.lock().await = text;
+        // 4. Decompress (if applicable)
+        let final_bytes = match msg.compressed {
+            Some(Compression::Zstd) => match compression::decompress(&plaintext_bytes) {
+                Ok(b) => b,
+                Err(e) => {
+                    log::error!("Decompress: {}", e);
+                    return;
+                }
+            },
+            None => plaintext_bytes,
+        };
+
+        // 5. Dispatch on content type — extension point for future content types
+        match msg.content_type.as_deref() {
+            None | Some("text") => {
+                let text = match String::from_utf8(final_bytes) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        log::error!("Decrypted/decompressed bytes not valid UTF-8: {}", e);
+                        return;
+                    }
+                };
+                use tauri_plugin_clipboard_manager::ClipboardExt;
+                log::info!("Inbound sync applied ({} chars)", text.chars().count());
+                let _ = self.app.clipboard().write_text(text.clone());
+                *self.last_written.lock().await = text;
+            }
+            // future: Some("image") => { /* decode PNG bytes, write image to clipboard */ }
+            // future: Some("files") => { /* unzip, write files to clipboard */ }
+            Some(t) => {
+                log::debug!(
+                    "Skipping message id={} — unsupported content type '{}'",
+                    msg.id,
+                    t
+                );
+                return;
+            }
+        }
 
         // 6. Notify
         self.notification_batcher.feed(msg.device_name).await;

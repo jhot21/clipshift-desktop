@@ -188,6 +188,7 @@ mod tests {
     use super::*;
 
     fn make_msg(device_name: &str, timestamp: Option<i64>) -> InboundMessage {
+        use crate::types::InboundContent;
         InboundMessage {
             id: "test".into(),
             device_name: device_name.into(),
@@ -195,7 +196,8 @@ mod tests {
             timestamp,
             version: Some(1),
             content_type: Some("text".into()),
-            content: "hello".into(),
+            content: InboundContent::Body("hello".into()),
+            compressed: None,
             encrypted: false,
         }
     }
@@ -298,41 +300,73 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
                 };
                 drop(last);
 
-                let text = if msg.encrypted {
-                    use tauri_plugin_keyring::KeyringExt;
-                    match app
-                        .keyring()
-                        .get_password("clipshift", "clipshift.passphrase")
-                        .ok()
-                        .flatten()
-                    {
-                        None => {
-                            state.tray.show_notification(
-                                "ClipSHIFT",
-                                "Clipboard sync failed — check your passphrase",
-                            );
-                            return;
-                        }
-                        Some(p) => match crypto::decrypt(&msg.content, &p) {
-                            Ok(bytes) => match String::from_utf8(bytes) {
-                                Ok(s) => s,
-                                Err(e) => {
-                                    log::error!("Set Clipboard decrypt: invalid UTF-8: {e}");
-                                    return;
-                                }
-                            },
-                            Err(e) => {
-                                log::error!("Set Clipboard decrypt: {e}");
+                use crate::types::InboundContent;
+                let plaintext_bytes: Vec<u8> = match (msg.content, msg.encrypted) {
+                    (InboundContent::Body(s), true) => {
+                        use tauri_plugin_keyring::KeyringExt;
+                        match app
+                            .keyring()
+                            .get_password("clipshift", "clipshift.passphrase")
+                            .ok()
+                            .flatten()
+                        {
+                            None => {
                                 state.tray.show_notification(
                                     "ClipSHIFT",
                                     "Clipboard sync failed — check your passphrase",
                                 );
                                 return;
                             }
-                        },
+                            Some(p) => match crypto::decrypt(&s, &p) {
+                                Ok(bytes) => bytes,
+                                Err(e) => {
+                                    log::error!("Set Clipboard decrypt: {e}");
+                                    state.tray.show_notification(
+                                        "ClipSHIFT",
+                                        "Clipboard sync failed — check your passphrase",
+                                    );
+                                    return;
+                                }
+                            },
+                        }
                     }
-                } else {
-                    msg.content.clone()
+                    (InboundContent::Body(s), false) => s.into_bytes(),
+                    (InboundContent::Attachment(b), true) => {
+                        use tauri_plugin_keyring::KeyringExt;
+                        match app
+                            .keyring()
+                            .get_password("clipshift", "clipshift.passphrase")
+                            .ok()
+                            .flatten()
+                        {
+                            None => {
+                                state.tray.show_notification(
+                                    "ClipSHIFT",
+                                    "Clipboard sync failed — check your passphrase",
+                                );
+                                return;
+                            }
+                            Some(p) => match crypto::decrypt_raw(&b, &p) {
+                                Ok(bytes) => bytes,
+                                Err(e) => {
+                                    log::error!("Set Clipboard decrypt attachment: {e}");
+                                    state.tray.show_notification(
+                                        "ClipSHIFT",
+                                        "Clipboard sync failed — check your passphrase",
+                                    );
+                                    return;
+                                }
+                            },
+                        }
+                    }
+                    (InboundContent::Attachment(b), false) => b,
+                };
+                let text = match String::from_utf8(plaintext_bytes) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        log::error!("Set Clipboard: invalid UTF-8: {e}");
+                        return;
+                    }
                 };
 
                 let _ = app.clipboard().write_text(text.clone());

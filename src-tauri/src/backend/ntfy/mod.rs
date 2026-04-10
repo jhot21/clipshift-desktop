@@ -1,9 +1,9 @@
 pub mod sse;
 
-use self::sse::JsonStreamParser;
+use self::sse::{JsonStreamParser, ParsedEvent};
 use crate::backend::SyncBackend;
 use crate::error::AppError;
-use crate::types::{InboundMessage, OutboundMessage};
+use crate::types::{InboundContent, InboundMessage, OutboundMessage};
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::Serialize;
@@ -45,6 +45,27 @@ impl NtfyBackend {
             Some(t) => req.header("Authorization", format!("Bearer {}", t)),
             None => req,
         }
+    }
+
+    /// Download attachment bytes from a ntfy attachment URL.
+    /// Returns Err on network failure or non-2xx status; caller decides whether to skip or abort.
+    async fn fetch_attachment_bytes(&self, url: &str) -> Result<Vec<u8>, AppError> {
+        let req = self.apply_auth(self.client.get(url));
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| AppError::Backend(format!("attachment download failed: {}", e)))?;
+        if !resp.status().is_success() {
+            return Err(AppError::Backend(format!(
+                "attachment download returned {}",
+                resp.status()
+            )));
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| AppError::Backend(e.to_string()))?;
+        Ok(bytes.to_vec())
     }
 }
 
@@ -120,7 +141,23 @@ impl SyncBackend for NtfyBackend {
             match resp.chunk().await {
                 Ok(Some(chunk)) => {
                     for event in parser.push(&chunk) {
-                        if tx.send(event).await.is_err() {
+                        let content = if let Some(ref url) = event.attachment_url {
+                            match self.fetch_attachment_bytes(url).await {
+                                Ok(bytes) => InboundContent::Attachment(bytes),
+                                Err(e) => {
+                                    // Skip this message — do NOT kill the SSE connection.
+                                    // ntfy attachment URLs expire after 3 hours; stale
+                                    // backlog messages hitting 404 should be silently dropped.
+                                    log::warn!("Skipping message id={}: {}", event.id, e);
+                                    continue;
+                                }
+                            }
+                        } else {
+                            InboundContent::Body(event.body.clone().unwrap_or_default())
+                        };
+
+                        let msg = inbound_message_from_event(event, content);
+                        if tx.send(msg).await.is_err() {
                             break;
                         }
                         count += 1;
@@ -135,5 +172,19 @@ impl SyncBackend for NtfyBackend {
 
     fn name(&self) -> &'static str {
         "ntfy"
+    }
+}
+
+fn inbound_message_from_event(event: ParsedEvent, content: InboundContent) -> InboundMessage {
+    InboundMessage {
+        id: event.id,
+        device_name: event.device_name,
+        device_id: event.device_id,
+        timestamp: event.timestamp,
+        version: event.version,
+        content_type: event.content_type,
+        content,
+        compressed: event.compressed,
+        encrypted: event.encrypted,
     }
 }

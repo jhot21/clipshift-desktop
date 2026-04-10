@@ -60,7 +60,8 @@ pub struct InboundMessage {
     pub timestamp: Option<i64>,
     pub version: Option<u8>,
     pub content_type: Option<String>,
-    pub content: String,
+    pub content: InboundContent,
+    pub compressed: Option<Compression>,
     pub encrypted: bool,
 }
 
@@ -100,7 +101,8 @@ mod tests {
             timestamp: Some(1711065600000),
             version: Some(1),
             content_type: Some("text".into()),
-            content: "hello".into(),
+            content: InboundContent::Body("hello".into()),
+            compressed: None,
             encrypted: false,
         };
         assert_eq!(msg.id, "abc");
@@ -109,7 +111,8 @@ mod tests {
         assert_eq!(msg.timestamp, Some(1711065600000));
         assert_eq!(msg.version, Some(1));
         assert_eq!(msg.content_type.as_deref(), Some("text"));
-        assert_eq!(msg.content, "hello");
+        assert!(matches!(&msg.content, InboundContent::Body(s) if s == "hello"));
+        assert!(matches!(msg.compressed, None));
         assert!(!msg.encrypted);
     }
 
@@ -122,7 +125,8 @@ mod tests {
             timestamp: None,
             version: None,
             content_type: None,
-            content: "hi".into(),
+            content: InboundContent::Body("hi".into()),
+            compressed: None,
             encrypted: true,
         };
         assert!(msg.device_id.is_none());

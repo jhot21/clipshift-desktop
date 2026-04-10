@@ -3,7 +3,7 @@
 
 use clipshift_desktop_lib::{
     backend::{ntfy::NtfyBackend, SyncBackend},
-    types::OutboundMessage,
+    types::{InboundContent, OutboundMessage},
 };
 use tokio::sync::mpsc;
 use tokio::time::{sleep, Duration};
@@ -64,6 +64,10 @@ async fn subscribe_receives_published_message() {
         .expect("timed out")
         .expect("channel closed");
     assert_eq!(event.device_name, "Test Device");
-    assert_eq!(event.content, "hello-from-test");
+    assert!(
+        matches!(&event.content, InboundContent::Body(s) if s == "hello-from-test"),
+        "expected Body(\"hello-from-test\"), got {:?}",
+        event.content
+    );
     assert!(!event.encrypted);
 }
