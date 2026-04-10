@@ -9,6 +9,39 @@ pub enum Compression {
     // future: algorithm variants for image (PNG) and file (Zip) content types
 }
 
+/// Typed payload for an outbound message.
+/// Body: small text that fits in the ntfy message body (≤ COMPRESS_THRESHOLD bytes).
+/// Attachment: large or binary content sent as a binary PUT to ntfy.
+///
+/// Extension point: when image/file clipboard types are added, new variants go here.
+/// The filename is self-describing: "clipshift.txt" | "clipshift.png" | "clipshift.zip"
+#[derive(Debug)]
+pub enum OutboundPayload {
+    /// Small text — sent in the ntfy JSON message body.
+    Body(String),
+    /// Large or binary content — sent as a binary PUT attachment to ntfy.
+    Attachment {
+        /// Raw bytes to PUT (already compressed and/or encrypted).
+        bytes: Vec<u8>,
+        /// "clipshift.txt" for text, "clipshift.png" for images, "clipshift.zip" for files.
+        filename: String,
+        /// Compression applied before encryption, if any.
+        compression: Option<Compression>,
+    },
+}
+
+/// Typed content of an inbound message.
+///
+/// Extension point: when image/file clipboard types are added, new variants may go here,
+/// but the primary discriminator is `InboundMessage.content_type` (the ntfy `type:` tag).
+#[derive(Debug, Clone)]
+pub enum InboundContent {
+    /// Content came from the ntfy message body (small text, no attachment).
+    Body(String),
+    /// Raw bytes downloaded from the ntfy attachment URL.
+    Attachment(Vec<u8>),
+}
+
 /// Internal: ClipboardTask → SyncEngine.
 /// #[non_exhaustive] forces match arms to handle new variants at compile time.
 #[non_exhaustive]
