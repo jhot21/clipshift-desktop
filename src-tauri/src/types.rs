@@ -134,6 +134,7 @@ mod tests {
         assert!(msg.version.is_none());
         assert!(msg.content_type.is_none());
         assert!(msg.encrypted);
+        assert!(matches!(&msg.content, InboundContent::Body(s) if s == "hi"));
     }
 
     #[test]

@@ -242,6 +242,7 @@ impl SyncEngine {
 
         // 5. Dispatch on content type — extension point for future content types
         match msg.content_type.as_deref() {
+            // None: treat as "text" for backward compatibility with senders that omit the type tag.
             None | Some("text") => {
                 let text = match String::from_utf8(final_bytes) {
                     Ok(s) => s,
