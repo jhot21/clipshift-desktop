@@ -1,5 +1,14 @@
 use crate::clipboard::content::ClipboardContent;
 
+/// Identifies the compression algorithm applied to a message payload.
+/// Travels with both outbound and inbound messages so each layer knows
+/// exactly what was applied without re-parsing tags.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Compression {
+    Zstd,
+    // future: algorithm variants for image (PNG) and file (Zip) content types
+}
+
 /// Internal: ClipboardTask → SyncEngine.
 /// #[non_exhaustive] forces match arms to handle new variants at compile time.
 #[non_exhaustive]
