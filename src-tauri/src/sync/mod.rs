@@ -182,9 +182,23 @@ impl SyncEngine {
             return;
         }
 
+        // Extract fields needed after the partial move of msg.content and msg.encrypted.
+        let msg_id = msg.id.clone();
+        let msg_compressed = msg.compressed.clone();
+        let msg_content_type = msg.content_type.clone();
+        let msg_device_name = msg.device_name.clone();
+
         // 3. Decrypt (or pass through)
+        // Resolve passphrase once upfront to avoid duplicate keychain lookups and duplicate
+        // notification calls across the two encrypted match arms.
+        let passphrase_opt: Option<String> = if msg.encrypted {
+            (self.passphrase_fn)()
+        } else {
+            None
+        };
+
         let plaintext_bytes: Vec<u8> = match (msg.content, msg.encrypted) {
-            (InboundContent::Body(s), true) => match (self.passphrase_fn)() {
+            (InboundContent::Body(s), true) => match passphrase_opt {
                 None => {
                     self.tray.show_notification(
                         "ClipSHIFT",
@@ -205,7 +219,7 @@ impl SyncEngine {
                 },
             },
             (InboundContent::Body(s), false) => s.into_bytes(),
-            (InboundContent::Attachment(b), true) => match (self.passphrase_fn)() {
+            (InboundContent::Attachment(b), true) => match passphrase_opt {
                 None => {
                     self.tray.show_notification(
                         "ClipSHIFT",
@@ -229,7 +243,7 @@ impl SyncEngine {
         };
 
         // 4. Decompress (if applicable)
-        let final_bytes = match msg.compressed {
+        let final_bytes = match msg_compressed {
             Some(Compression::Zstd) => match compression::decompress(&plaintext_bytes) {
                 Ok(b) => b,
                 Err(e) => {
@@ -241,7 +255,7 @@ impl SyncEngine {
         };
 
         // 5. Dispatch on content type — extension point for future content types
-        match msg.content_type.as_deref() {
+        match msg_content_type.as_deref() {
             // None: treat as "text" for backward compatibility with senders that omit the type tag.
             None | Some("text") => {
                 let text = match String::from_utf8(final_bytes) {
@@ -261,7 +275,7 @@ impl SyncEngine {
             Some(t) => {
                 log::debug!(
                     "Skipping message id={} — unsupported content type '{}'",
-                    msg.id,
+                    msg_id,
                     t
                 );
                 return;
@@ -269,6 +283,6 @@ impl SyncEngine {
         }
 
         // 6. Notify
-        self.notification_batcher.feed(msg.device_name).await;
+        self.notification_batcher.feed(msg_device_name).await;
     }
 }

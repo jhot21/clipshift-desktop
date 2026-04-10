@@ -112,7 +112,7 @@ mod tests {
         assert_eq!(msg.version, Some(1));
         assert_eq!(msg.content_type.as_deref(), Some("text"));
         assert!(matches!(&msg.content, InboundContent::Body(s) if s == "hello"));
-        assert!(matches!(msg.compressed, None));
+        assert!(msg.compressed.is_none());
         assert!(!msg.encrypted);
     }
 

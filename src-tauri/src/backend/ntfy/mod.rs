@@ -140,7 +140,7 @@ impl SyncBackend for NtfyBackend {
         loop {
             match resp.chunk().await {
                 Ok(Some(chunk)) => {
-                    for event in parser.push(&chunk) {
+                    for mut event in parser.push(&chunk) {
                         let content = if let Some(ref url) = event.attachment_url {
                             match self.fetch_attachment_bytes(url).await {
                                 Ok(bytes) => InboundContent::Attachment(bytes),
@@ -153,7 +153,11 @@ impl SyncBackend for NtfyBackend {
                                 }
                             }
                         } else {
-                            InboundContent::Body(event.body.clone().unwrap_or_default())
+                            let Some(body_text) = event.body.take() else {
+                                log::warn!("Inbound message id={} has no body and no attachment — skipping", event.id);
+                                continue;
+                            };
+                            InboundContent::Body(body_text)
                         };
 
                         let msg = inbound_message_from_event(event, content);

@@ -59,9 +59,9 @@ impl Default for JsonStreamParser {
 
 fn parse_line(line: &str) -> Option<ParsedEvent> {
     let json: serde_json::Value = serde_json::from_str(line).ok()?;
-    let event_type = json["event"].as_str().unwrap_or("message");
+    let event_type = json["event"].as_str().unwrap_or("");
     if event_type != "message" {
-        log::debug!("Skipping {} event", event_type);
+        log::debug!("Skipping non-message event type: {:?}", event_type);
         return None;
     }
     let id = json["id"].as_str().map(String::from)?;
@@ -250,7 +250,7 @@ mod tests {
         assert_eq!(e.timestamp, Some(1711065600000));
         assert_eq!(e.version, Some(1));
         assert_eq!(e.content_type.as_deref(), Some("text"));
-        assert!(matches!(e.compressed, None));
+        assert!(e.compressed.is_none());
     }
 
     #[test]
@@ -324,7 +324,7 @@ mod tests {
         assert!(e.version.is_none());
         assert!(e.content_type.is_none());
         assert!(!e.encrypted);
-        assert!(matches!(e.compressed, None));
+        assert!(e.compressed.is_none());
     }
 
     #[test]
@@ -418,12 +418,32 @@ mod tests {
     }
 
     #[test]
-    fn compression_zstd_tag_parsed() {
+    fn unknown_compression_tag_is_ignored() {
         let mut p = JsonStreamParser::new();
-        let bytes = attachment_json_line("id1", "Dev", "https://example.com/f", true);
+        // Build a message with an unknown compression tag
+        let line = serde_json::json!({
+            "id": "id1", "event": "message", "topic": "test",
+            "title": "Dev",
+            "message": "clipshift",
+            "tags": ["v:1", "did:uuid", "type:text", "ts:0", "compression:lz4"],
+            "attachment": {
+                "name": "clipshift.txt",
+                "url": "https://example.com/f",
+                "size": 10,
+                "expires": 9_999_999
+            }
+        });
+        let bytes = format!("{}\n", line).into_bytes();
         let events = p.push(&bytes);
-        assert_eq!(events.len(), 1);
-        assert!(matches!(events[0].compressed, Some(Compression::Zstd)));
+        assert_eq!(
+            events.len(),
+            1,
+            "message with unknown compression tag must not be skipped"
+        );
+        assert!(
+            events[0].compressed.is_none(),
+            "unknown compression tag must produce None"
+        );
     }
 
     #[test]
@@ -432,6 +452,6 @@ mod tests {
         let bytes = attachment_json_line("id1", "Dev", "https://example.com/f", false);
         let events = p.push(&bytes);
         assert_eq!(events.len(), 1);
-        assert!(matches!(events[0].compressed, None));
+        assert!(events[0].compressed.is_none());
     }
 }
