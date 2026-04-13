@@ -5,7 +5,7 @@ use crate::clipboard::content::ClipboardContent;
 /// exactly what was applied without re-parsing tags.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Compression {
-    Zstd,
+    Gzip,
     // future: algorithm variants for image (PNG) and file (Zip) content types
 }
 

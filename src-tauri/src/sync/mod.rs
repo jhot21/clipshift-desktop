@@ -60,7 +60,7 @@ pub(crate) fn text_to_payload(
                 OutboundPayload::Attachment {
                     bytes: encrypted_bytes,
                     filename: "clipshift.txt".into(),
-                    compression: Some(Compression::Zstd),
+                    compression: Some(Compression::Gzip),
                 },
                 true,
             ))
@@ -69,7 +69,7 @@ pub(crate) fn text_to_payload(
                 OutboundPayload::Attachment {
                     bytes: compressed,
                     filename: "clipshift.txt".into(),
-                    compression: Some(Compression::Zstd),
+                    compression: Some(Compression::Gzip),
                 },
                 false,
             ))
@@ -309,7 +309,7 @@ impl SyncEngine {
 
         // 4. Decompress (if applicable)
         let final_bytes = match msg_compressed {
-            Some(Compression::Zstd) => match compression::decompress(&plaintext_bytes) {
+            Some(Compression::Gzip) => match compression::decompress(&plaintext_bytes) {
                 Ok(b) => b,
                 Err(e) => {
                     log::error!("Decompress: {}", e);
@@ -382,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn large_text_produces_attachment_with_zstd() {
+    fn large_text_produces_attachment_with_gzip() {
         let data = "x".repeat(3073);
         let (payload, encrypted) = text_to_payload(&data, false, None).unwrap();
         assert!(
@@ -390,11 +390,11 @@ mod tests {
                 &payload,
                 OutboundPayload::Attachment {
                     filename,
-                    compression: Some(Compression::Zstd),
+                    compression: Some(Compression::Gzip),
                     ..
                 } if filename == "clipshift.txt"
             ),
-            "expected Attachment with zstd"
+            "expected Attachment with gzip"
         );
         assert!(!encrypted);
     }

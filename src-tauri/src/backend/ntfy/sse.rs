@@ -120,7 +120,7 @@ fn parse_line(line: &str) -> Option<ParsedEvent> {
             content_type = Some(v.to_string());
         } else if let Some(v) = tag.strip_prefix("compression:") {
             compressed = match v {
-                "zstd" => Some(Compression::Zstd),
+                "gzip" => Some(Compression::Gzip),
                 other => {
                     log::debug!("Unknown compression algorithm: {}", other);
                     None
@@ -205,7 +205,7 @@ mod tests {
             "ts:0".to_string(),
         ];
         if compressed {
-            tags.push("compression:zstd".into());
+            tags.push("compression:gzip".into());
         }
         let line = serde_json::json!({
             "id": id, "event": "message", "topic": "test",
@@ -389,7 +389,7 @@ mod tests {
             Some("https://ntfy.sh/file/abc.txt")
         );
         assert!(e.body.is_none());
-        assert!(matches!(e.compressed, Some(Compression::Zstd)));
+        assert!(matches!(e.compressed, Some(Compression::Gzip)));
         assert!(!e.encrypted);
     }
 

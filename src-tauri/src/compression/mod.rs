@@ -1,13 +1,20 @@
 use crate::error::AppError;
+use flate2::{read::GzDecoder, write::GzEncoder, Compression as GzCompression};
+use std::io::{Read, Write};
 
-/// Compress bytes using zstd (level 0 = default speed/ratio balance).
+/// Compress bytes using gzip (default speed/ratio balance).
 pub fn compress(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
-    zstd::encode_all(bytes, 0).map_err(AppError::Io)
+    let mut encoder = GzEncoder::new(Vec::new(), GzCompression::default());
+    encoder.write_all(bytes).map_err(AppError::Io)?;
+    encoder.finish().map_err(AppError::Io)
 }
 
-/// Decompress zstd-compressed bytes.
+/// Decompress gzip-compressed bytes.
 pub fn decompress(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
-    zstd::decode_all(bytes).map_err(AppError::Io)
+    let mut decoder = GzDecoder::new(bytes);
+    let mut out = Vec::new();
+    decoder.read_to_end(&mut out).map_err(AppError::Io)?;
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -36,7 +43,7 @@ mod tests {
 
     #[test]
     fn decompress_corrupt_input_returns_err() {
-        let result = decompress(b"not zstd data");
+        let result = decompress(b"not gzip data");
         assert!(result.is_err());
     }
 }

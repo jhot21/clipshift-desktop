@@ -140,7 +140,7 @@ impl SyncBackend for NtfyBackend {
                 );
 
                 let compression_tag = compression.as_ref().map(|c| match c {
-                    Compression::Zstd => "compression:zstd",
+                    Compression::Gzip => "compression:gzip",
                 });
                 let tags = Self::build_tags(msg, compression_tag);
                 let tags_str = tags.join(",");
