@@ -2,6 +2,7 @@ pub mod backend;
 pub mod bounded_set;
 pub mod clipboard;
 pub mod commands;
+pub mod compression;
 pub mod config;
 pub mod crypto;
 pub mod error;

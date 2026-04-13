@@ -4,17 +4,78 @@ pub mod notification;
 use crate::{
     backend::SyncBackend,
     clipboard::content::ClipboardContent,
+    compression,
     config::AppConfig,
     crypto,
     sync::dedup::DedupGuard,
     sync::notification::NotificationBatcher,
     tray::TrayHandle,
-    types::{ClipEvent, InboundMessage, OutboundMessage, SyncStatus},
+    types::{
+        ClipEvent, Compression, InboundContent, InboundMessage, OutboundMessage, OutboundPayload,
+        SyncStatus,
+    },
 };
 use std::sync::Arc;
 use tauri::AppHandle;
 use tokio::sync::{mpsc, watch, Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
+
+/// Text at or below this byte length is sent in the ntfy message body (no compression).
+/// Chosen so that even after base64-encoding of ciphertext (≈ 33% overhead),
+/// the result stays under ntfy's 4,096-byte message body limit.
+const COMPRESS_THRESHOLD: usize = 3072;
+
+/// Prepare the outbound payload and encrypted flag for a text clipboard event.
+/// Extracted for unit testability — does not require AppHandle or tokio.
+///
+/// Extension point: when image/file types are added, add sibling functions
+/// (e.g. `image_to_payload`, `files_to_payload`) following the same pattern.
+pub(crate) fn text_to_payload(
+    data: &str,
+    crypto_enabled: bool,
+    passphrase: Option<&str>,
+) -> Result<(OutboundPayload, bool), crate::error::AppError> {
+    if data.len() <= COMPRESS_THRESHOLD {
+        // Small text: optionally encrypt as base64 string, send in message body.
+        if crypto_enabled {
+            let p = passphrase.ok_or_else(|| {
+                crate::error::AppError::Backend("No passphrase configured".into())
+            })?;
+            let enc =
+                crypto::encrypt(data.as_bytes(), p).map_err(crate::error::AppError::Crypto)?;
+            Ok((OutboundPayload::Body(enc), true))
+        } else {
+            Ok((OutboundPayload::Body(data.to_owned()), false))
+        }
+    } else {
+        // Large text: compress first, then optionally encrypt to raw bytes, attach as file.
+        let compressed = compression::compress(data.as_bytes())?;
+        if crypto_enabled {
+            let p = passphrase.ok_or_else(|| {
+                crate::error::AppError::Backend("No passphrase configured".into())
+            })?;
+            let encrypted_bytes =
+                crypto::encrypt_raw(&compressed, p).map_err(crate::error::AppError::Crypto)?;
+            Ok((
+                OutboundPayload::Attachment {
+                    bytes: encrypted_bytes,
+                    filename: "clipshift.txt".into(),
+                    compression: Some(Compression::Gzip),
+                },
+                true,
+            ))
+        } else {
+            Ok((
+                OutboundPayload::Attachment {
+                    bytes: compressed,
+                    filename: "clipshift.txt".into(),
+                    compression: Some(Compression::Gzip),
+                },
+                false,
+            ))
+        }
+    }
+}
 
 pub struct SyncEngine {
     pub(crate) clip_rx: mpsc::Receiver<ClipEvent>,
@@ -68,33 +129,28 @@ impl SyncEngine {
         if !force && *self.paused.lock().await {
             return;
         }
-        if content.byte_len() > 4096 {
-            return;
-        }
 
         let cfg = self.config.read().await;
         if cfg.backend.ntfy.topic.is_empty() {
             return;
         }
 
-        let ClipboardContent::Text { data: text } = &content;
-
         let crypto_enabled = cfg.crypto.enabled;
         let device_id = cfg.device_id.clone();
         let device_name = cfg.device_name.clone();
         drop(cfg);
 
-        let (message_content, encrypted) = if crypto_enabled {
+        // Extension point: when image/file clipboard types are added,
+        // add match arms here following the same pattern as Text.
+        let data = match &content {
+            ClipboardContent::Text { data } => data,
+            // future: ClipboardContent::Image { .. } => { ... return; }
+            // future: ClipboardContent::Files { .. } => { ... return; }
+        };
+
+        let passphrase = if crypto_enabled {
             match (self.passphrase_fn)() {
-                Some(p) => match crypto::encrypt(text.as_bytes(), &p) {
-                    Ok(enc) => (enc, true),
-                    Err(e) => {
-                        log::error!("Encrypt: {}", e);
-                        self.tray
-                            .set_status(SyncStatus::Error("Encryption failed".into()));
-                        return;
-                    }
-                },
+                Some(p) => Some(p),
                 None => {
                     self.tray
                         .set_status(SyncStatus::Error("No passphrase configured".into()));
@@ -102,14 +158,24 @@ impl SyncEngine {
                 }
             }
         } else {
-            (text.clone(), false)
+            None
         };
+
+        let (payload, encrypted) =
+            match text_to_payload(data, crypto_enabled, passphrase.as_deref()) {
+                Ok(result) => result,
+                Err(e) => {
+                    log::error!("Outbound preparation failed: {}", e);
+                    self.tray.set_status(SyncStatus::Error(e.to_string()));
+                    return;
+                }
+            };
 
         let outbound = OutboundMessage {
             device_name,
             device_id,
             content_type: "text".into(),
-            content: message_content,
+            payload,
             encrypted,
             timestamp: chrono::Utc::now().timestamp_millis(),
             version: 1,
@@ -138,10 +204,10 @@ impl SyncEngine {
 
     async fn handle_msg(&mut self, msg: InboundMessage) {
         log::debug!(
-            "Msg event received: id={} encrypted={} content_len={}",
+            "Msg event received: id={} encrypted={} compressed={:?}",
             msg.id,
             msg.encrypted,
-            msg.content.len()
+            msg.compressed
         );
 
         // 1. Version check
@@ -152,20 +218,7 @@ impl SyncEngine {
             }
         }
 
-        // 2. Content type check
-        match msg.content_type.as_deref() {
-            None | Some("text") => {}
-            Some(t) => {
-                log::debug!(
-                    "Skipping message id={} — unsupported content type '{}'",
-                    msg.id,
-                    t
-                );
-                return;
-            }
-        }
-
-        // 3. Dedup check (before decryption to avoid wasted crypto work)
+        // 2. Dedup check (before decryption to avoid wasted crypto work)
         let (our_device_id, our_device_name) = {
             let cfg = self.config.read().await;
             (cfg.device_id.clone(), cfg.device_name.clone())
@@ -185,7 +238,6 @@ impl SyncEngine {
         *self.last_received.lock().await = Some(msg.clone());
 
         // Check paused: update menu label but don't decrypt, write clipboard, or notify.
-        // Must happen before decryption to avoid wasted crypto work and spurious passphrase errors.
         let is_paused = *self.paused.lock().await;
         if is_paused {
             let last = self.last_received.lock().await;
@@ -195,9 +247,23 @@ impl SyncEngine {
             return;
         }
 
-        // 4. Decrypt or use content directly
-        let text = if msg.encrypted {
-            match (self.passphrase_fn)() {
+        // Extract fields needed after the partial move of msg.content and msg.encrypted.
+        let msg_id = msg.id.clone();
+        let msg_compressed = msg.compressed.clone();
+        let msg_content_type = msg.content_type.clone();
+        let msg_device_name = msg.device_name.clone();
+
+        // 3. Decrypt (or pass through)
+        // Resolve passphrase once upfront to avoid duplicate keychain lookups and duplicate
+        // notification calls across the two encrypted match arms.
+        let passphrase_opt: Option<String> = if msg.encrypted {
+            (self.passphrase_fn)()
+        } else {
+            None
+        };
+
+        let plaintext_bytes: Vec<u8> = match (msg.content, msg.encrypted) {
+            (InboundContent::Body(s), true) => match passphrase_opt {
                 None => {
                     self.tray.show_notification(
                         "ClipSHIFT",
@@ -205,16 +271,10 @@ impl SyncEngine {
                     );
                     return;
                 }
-                Some(p) => match crypto::decrypt(&msg.content, &p) {
-                    Ok(bytes) => match String::from_utf8(bytes) {
-                        Ok(s) => s,
-                        Err(e) => {
-                            log::error!("Decrypted bytes not valid UTF-8: {}", e);
-                            return;
-                        }
-                    },
+                Some(p) => match crypto::decrypt(&s, &p) {
+                    Ok(bytes) => bytes,
                     Err(e) => {
-                        log::error!("Decrypt: {}", e);
+                        log::error!("Decrypt body: {}", e);
                         self.tray.show_notification(
                             "ClipSHIFT",
                             "Clipboard sync failed — check your passphrase",
@@ -222,18 +282,177 @@ impl SyncEngine {
                         return;
                     }
                 },
-            }
-        } else {
-            msg.content.clone()
+            },
+            (InboundContent::Body(s), false) => s.into_bytes(),
+            (InboundContent::Attachment(b), true) => match passphrase_opt {
+                None => {
+                    self.tray.show_notification(
+                        "ClipSHIFT",
+                        "Clipboard sync failed — check your passphrase",
+                    );
+                    return;
+                }
+                Some(p) => match crypto::decrypt_raw(&b, &p) {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        log::error!("Decrypt attachment: {}", e);
+                        self.tray.show_notification(
+                            "ClipSHIFT",
+                            "Clipboard sync failed — check your passphrase",
+                        );
+                        return;
+                    }
+                },
+            },
+            (InboundContent::Attachment(b), false) => b,
         };
 
-        // 5. Write clipboard
-        use tauri_plugin_clipboard_manager::ClipboardExt;
-        log::info!("Inbound sync applied ({} chars)", text.chars().count());
-        let _ = self.app.clipboard().write_text(text.clone());
-        *self.last_written.lock().await = text;
+        // 4. Decompress (if applicable)
+        let final_bytes = match msg_compressed {
+            Some(Compression::Gzip) => match compression::decompress(&plaintext_bytes) {
+                Ok(b) => b,
+                Err(e) => {
+                    log::error!("Decompress: {}", e);
+                    return;
+                }
+            },
+            None => plaintext_bytes,
+        };
+
+        // 5. Dispatch on content type — extension point for future content types
+        match msg_content_type.as_deref() {
+            // None: treat as "text" for backward compatibility with senders that omit the type tag.
+            None | Some("text") => {
+                let text = match String::from_utf8(final_bytes) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        log::error!("Decrypted/decompressed bytes not valid UTF-8: {}", e);
+                        return;
+                    }
+                };
+                use tauri_plugin_clipboard_manager::ClipboardExt;
+                match self.app.clipboard().write_text(text.clone()) {
+                    Ok(()) => {
+                        log::info!("Inbound sync applied ({} chars)", text.chars().count());
+                        *self.last_written.lock().await = text;
+                    }
+                    Err(e) => {
+                        log::error!("Failed to write clipboard: {}", e);
+                        self.tray.set_status(SyncStatus::Error(format!(
+                            "Clipboard write failed: {}",
+                            e
+                        )));
+                        return;
+                    }
+                }
+            }
+            // future: Some("image") => { /* decode PNG bytes, write image to clipboard */ }
+            // future: Some("files") => { /* unzip, write files to clipboard */ }
+            Some(t) => {
+                log::debug!(
+                    "Skipping message id={} — unsupported content type '{}'",
+                    msg_id,
+                    t
+                );
+                return;
+            }
+        }
 
         // 6. Notify
-        self.notification_batcher.feed(msg.device_name).await;
+        self.notification_batcher.feed(msg_device_name).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::types::{Compression, OutboundPayload};
+
+    // Helper: extracted from SyncEngine so it can be tested without AppHandle.
+    // If this import fails, run step 3 first.
+    use super::text_to_payload;
+
+    #[test]
+    fn small_text_produces_body() {
+        let (payload, encrypted) = text_to_payload("hello", false, None).unwrap();
+        assert!(
+            matches!(&payload, OutboundPayload::Body(s) if s == "hello"),
+            "expected Body"
+        );
+        assert!(!encrypted);
+    }
+
+    #[test]
+    fn large_text_produces_attachment_with_gzip() {
+        let data = "x".repeat(3073);
+        let (payload, encrypted) = text_to_payload(&data, false, None).unwrap();
+        assert!(
+            matches!(
+                &payload,
+                OutboundPayload::Attachment {
+                    filename,
+                    compression: Some(Compression::Gzip),
+                    ..
+                } if filename == "clipshift.txt"
+            ),
+            "expected Attachment with gzip"
+        );
+        assert!(!encrypted);
+    }
+
+    #[test]
+    fn text_at_threshold_produces_body() {
+        // 3072 bytes is at the threshold — should use Body, not Attachment
+        let data = "a".repeat(3072);
+        let (payload, _) = text_to_payload(&data, false, None).unwrap();
+        assert!(matches!(payload, OutboundPayload::Body(_)));
+    }
+
+    #[test]
+    fn multibyte_text_at_threshold_produces_body() {
+        // "\u{00e9}" (é) is 2 UTF-8 bytes. 1536 copies = 3072 bytes = at threshold → Body.
+        let data = "\u{00e9}".repeat(1536);
+        assert_eq!(data.len(), 3072); // verify byte length, not char count
+        let (payload, _) = text_to_payload(&data, false, None).unwrap();
+        assert!(matches!(payload, OutboundPayload::Body(_)));
+    }
+
+    #[test]
+    fn multibyte_text_over_threshold_produces_attachment() {
+        // 1537 copies = 3074 bytes > threshold → Attachment.
+        let data = "\u{00e9}".repeat(1537);
+        assert!(data.len() > 3072);
+        let (payload, _) = text_to_payload(&data, false, None).unwrap();
+        assert!(matches!(payload, OutboundPayload::Attachment { .. }));
+    }
+
+    #[test]
+    fn encrypted_attachment_produces_raw_bytes_decryptable() {
+        let data = "y".repeat(3073);
+        let (payload, encrypted) = text_to_payload(&data, true, Some("test-pass")).unwrap();
+        assert!(encrypted);
+        if let OutboundPayload::Attachment { bytes, .. } = payload {
+            // decrypt_raw then decompress should give back the original data
+            let plain = crate::crypto::decrypt_raw(&bytes, "test-pass").unwrap();
+            let decompressed = crate::compression::decompress(&plain).unwrap();
+            assert_eq!(decompressed, data.as_bytes());
+        } else {
+            panic!("expected Attachment variant");
+        }
+    }
+
+    #[test]
+    fn small_encrypted_text_produces_body_with_base64() {
+        let data = "short";
+        let (payload, encrypted) = text_to_payload(data, true, Some("pass")).unwrap();
+        assert!(encrypted);
+        if let OutboundPayload::Body(s) = payload {
+            // base64-encoded ciphertext should be valid base64
+            use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+            let decoded = BASE64.decode(&s).unwrap();
+            // first byte of decoded is the crypto version byte (1)
+            assert_eq!(decoded[0], 1);
+        } else {
+            panic!("expected Body variant");
+        }
     }
 }

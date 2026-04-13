@@ -13,9 +13,9 @@ const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
 const HEADER_LEN: usize = 1 + SALT_LEN + NONCE_LEN; // 41
 
-/// Encrypt pre-serialized JSON bytes. Returns base64-encoded blob.
-pub fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<String, CryptoError> {
-    log::debug!("encrypt called: input_len={}", plaintext.len());
+/// Encrypt plaintext bytes. Returns raw binary (version byte + salt + nonce + ciphertext).
+pub fn encrypt_raw(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>, CryptoError> {
+    log::debug!("encrypt_raw called: input_len={}", plaintext.len());
     let pass_bytes = nfkc_utf8(passphrase);
     let mut salt = [0u8; SALT_LEN];
     let mut nonce_bytes = [0u8; NONCE_LEN];
@@ -26,19 +26,24 @@ pub fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<String, CryptoError
     let nonce = XNonce::from_slice(&nonce_bytes);
     let ciphertext = cipher
         .encrypt(nonce, plaintext)
-        .map_err(|_| CryptoError::DecryptionFailed)?;
+        .map_err(|_| CryptoError::EncryptionFailed)?;
     let mut out = Vec::with_capacity(HEADER_LEN + ciphertext.len());
     out.push(VERSION);
     out.extend_from_slice(&salt);
     out.extend_from_slice(&nonce_bytes);
     out.extend_from_slice(&ciphertext);
-    Ok(BASE64.encode(&out))
+    Ok(out)
 }
 
-/// Decrypt base64-encoded blob. Returns plaintext bytes.
-pub fn decrypt(encoded: &str, passphrase: &str) -> Result<Vec<u8>, CryptoError> {
-    log::debug!("decrypt called: input_len={}", encoded.len());
-    let raw = BASE64.decode(encoded)?;
+/// Encrypt plaintext bytes. Returns base64-encoded blob (wraps encrypt_raw).
+pub fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<String, CryptoError> {
+    log::debug!("encrypt called: input_len={}", plaintext.len());
+    Ok(BASE64.encode(encrypt_raw(plaintext, passphrase)?))
+}
+
+/// Decrypt raw binary blob (version byte + salt + nonce + ciphertext). Returns plaintext bytes.
+pub fn decrypt_raw(raw: &[u8], passphrase: &str) -> Result<Vec<u8>, CryptoError> {
+    log::debug!("decrypt_raw called: input_len={}", raw.len());
     if raw.len() < HEADER_LEN + 1 {
         return Err(CryptoError::TooShort);
     }
@@ -56,6 +61,13 @@ pub fn decrypt(encoded: &str, passphrase: &str) -> Result<Vec<u8>, CryptoError> 
     cipher
         .decrypt(nonce, ciphertext)
         .map_err(|_| CryptoError::DecryptionFailed)
+}
+
+/// Decrypt base64-encoded blob. Returns plaintext bytes (wraps decrypt_raw).
+pub fn decrypt(encoded: &str, passphrase: &str) -> Result<Vec<u8>, CryptoError> {
+    log::debug!("decrypt called: input_len={}", encoded.len());
+    let raw = BASE64.decode(encoded)?;
+    decrypt_raw(&raw, passphrase)
 }
 
 fn nfkc_utf8(s: &str) -> Vec<u8> {
@@ -120,5 +132,44 @@ mod tests {
         let e1 = encrypt(b"same", "pass").unwrap();
         let e2 = encrypt(b"same", "pass").unwrap();
         assert_ne!(e1, e2);
+    }
+
+    #[test]
+    fn encrypt_raw_decrypt_raw_round_trip() {
+        let plaintext = b"raw bytes round trip";
+        let pass = "test passphrase";
+        let raw = encrypt_raw(plaintext, pass).unwrap();
+        let dec = decrypt_raw(&raw, pass).unwrap();
+        assert_eq!(dec, plaintext);
+    }
+
+    #[test]
+    fn encrypt_raw_produces_binary_not_base64() {
+        let plaintext = b"test";
+        let pass = "pass";
+        let raw = encrypt_raw(plaintext, pass).unwrap();
+        // raw bytes should NOT be valid UTF-8 base64 text
+        // The header starts with VERSION byte (1), not an ASCII character range
+        assert_eq!(raw[0], VERSION);
+    }
+
+    #[test]
+    fn encrypt_wraps_encrypt_raw() {
+        let plaintext = b"wrap test";
+        let pass = "wrap pass";
+        let b64 = encrypt(plaintext, pass).unwrap();
+        let raw = encrypt_raw(plaintext, pass).unwrap();
+        // b64 should be a base64 encoding of something the same length as raw
+        let decoded = BASE64.decode(&b64).unwrap();
+        assert_eq!(decoded.len(), raw.len());
+    }
+
+    #[test]
+    fn decrypt_raw_wrong_passphrase_fails() {
+        let raw = encrypt_raw(b"secret", "right").unwrap();
+        assert!(matches!(
+            decrypt_raw(&raw, "wrong"),
+            Err(CryptoError::DecryptionFailed)
+        ));
     }
 }
