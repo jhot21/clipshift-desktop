@@ -73,9 +73,9 @@ mod tests {
     fn encode_decode_round_trip() {
         // 2x2 RGBA: red, green, blue, yellow
         let rgba = vec![
-            255, 0, 0, 255,   // red
-            0, 255, 0, 255,   // green
-            0, 0, 255, 255,   // blue
+            255, 0, 0, 255, // red
+            0, 255, 0, 255, // green
+            0, 0, 255, 255, // blue
             255, 255, 0, 255, // yellow
         ];
         let png = encode_png(2, 2, &rgba).unwrap();
@@ -108,12 +108,17 @@ mod tests {
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().unwrap();
-        writer.write_image_data(&[255u8, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]).unwrap();
+        writer
+            .write_image_data(&[255u8, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0])
+            .unwrap();
         drop(writer);
         let result = decode_png(&buf);
         assert!(result.is_err(), "expected error for non-RGBA PNG");
         let msg = result.unwrap_err().to_string();
-        assert!(msg.contains("unsupported color type"), "error message: {msg}");
+        assert!(
+            msg.contains("unsupported color type"),
+            "error message: {msg}"
+        );
     }
 
     #[test]

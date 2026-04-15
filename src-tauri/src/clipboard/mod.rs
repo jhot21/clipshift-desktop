@@ -77,7 +77,12 @@ pub fn register_listeners(
                             "Clipboard text change detected: {} chars",
                             text_clone.chars().count()
                         );
-                        if clip_tx.try_send(ClipEvent::Changed(ClipboardContent::Text { data: text_clone })).is_err() {
+                        if clip_tx
+                            .try_send(ClipEvent::Changed(ClipboardContent::Text {
+                                data: text_clone,
+                            }))
+                            .is_err()
+                        {
                             log::warn!("clipboard: event channel full, dropping text change event");
                         }
                     });
@@ -115,9 +120,15 @@ pub fn register_listeners(
                             height,
                             png_bytes.len()
                         );
-                        let content = ClipboardContent::Image { width, height, rgba };
+                        let content = ClipboardContent::Image {
+                            width,
+                            height,
+                            rgba,
+                        };
                         if clip_tx.try_send(ClipEvent::Changed(content)).is_err() {
-                            log::warn!("clipboard: event channel full, dropping image change event");
+                            log::warn!(
+                                "clipboard: event channel full, dropping image change event"
+                            );
                         }
                     });
                 }

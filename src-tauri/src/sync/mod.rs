@@ -102,9 +102,8 @@ pub(crate) fn image_to_payload(
     }
 
     if crypto_enabled {
-        let p = passphrase.ok_or_else(|| {
-            crate::error::AppError::Backend("No passphrase configured".into())
-        })?;
+        let p = passphrase
+            .ok_or_else(|| crate::error::AppError::Backend("No passphrase configured".into()))?;
         let encrypted_bytes =
             crypto::encrypt_raw(&png_bytes, p).map_err(crate::error::AppError::Crypto)?;
         Ok(Some((
@@ -191,8 +190,7 @@ impl SyncEngine {
         let crypto_enabled = cfg.crypto.enabled;
         let device_id = cfg.device_id.clone();
         let device_name = cfg.device_name.clone();
-        let max_attachment_bytes =
-            (cfg.backend.max_attachment_size_mb as usize) * 1024 * 1024;
+        let max_attachment_bytes = (cfg.backend.max_attachment_size_mb as usize) * 1024 * 1024;
         drop(cfg);
 
         let passphrase: Option<String> = if crypto_enabled {
@@ -219,7 +217,11 @@ impl SyncEngine {
                     }
                 }
             }
-            ClipboardContent::Image { width, height, rgba } => {
+            ClipboardContent::Image {
+                width,
+                height,
+                rgba,
+            } => {
                 match image_to_payload(
                     *width,
                     *height,
@@ -555,7 +557,9 @@ mod tests {
     #[test]
     fn image_payload_unencrypted_produces_png_attachment() {
         // 2x2 red RGBA image
-        let rgba = vec![255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255];
+        let rgba = vec![
+            255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+        ];
         let result = image_to_payload(2, 2, &rgba, 15 * 1024 * 1024, false, None).unwrap();
         let (payload, encrypted) = result.expect("should not be None — image fits in limit");
         assert!(!encrypted);
@@ -571,7 +575,9 @@ mod tests {
 
     #[test]
     fn image_payload_exceeds_limit_returns_none() {
-        let rgba = vec![255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255];
+        let rgba = vec![
+            255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+        ];
         // Limit of 1 byte — any PNG will be larger
         let result = image_to_payload(2, 2, &rgba, 1, false, None).unwrap();
         assert!(result.is_none(), "expected None (image too large)");
@@ -579,11 +585,18 @@ mod tests {
 
     #[test]
     fn image_payload_encrypted_decrypts_to_original_png() {
-        let rgba = vec![255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255];
+        let rgba = vec![
+            255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+        ];
         let result = image_to_payload(2, 2, &rgba, 15 * 1024 * 1024, true, Some("secret")).unwrap();
         let (payload, encrypted) = result.expect("should fit in limit");
         assert!(encrypted);
-        if let OutboundPayload::Attachment { bytes, compression: Some(Compression::Png), filename } = payload {
+        if let OutboundPayload::Attachment {
+            bytes,
+            compression: Some(Compression::Png),
+            filename,
+        } = payload
+        {
             assert_eq!(filename, "clipshift.png");
             let png_bytes = crate::crypto::decrypt_raw(&bytes, "secret").unwrap();
             let (w, h, decoded_rgba) = crate::image::decode_png(&png_bytes).unwrap();

@@ -3,10 +3,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClipboardContent {
-    Text { data: String },
+    Text {
+        data: String,
+    },
     /// Raw RGBA pixel data read from the OS clipboard.
     /// `rgba` is row-major, top-to-bottom, 4 bytes per pixel (R G B A).
-    Image { width: u32, height: u32, rgba: Vec<u8> },
+    Image {
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
 }
 
 impl ClipboardContent {
@@ -31,7 +37,9 @@ mod tests {
 
     #[test]
     fn text_byte_len_ascii() {
-        let c = ClipboardContent::Text { data: "hello".into() };
+        let c = ClipboardContent::Text {
+            data: "hello".into(),
+        };
         assert_eq!(c.byte_len(), 5);
     }
 
@@ -60,13 +68,19 @@ mod tests {
 
     #[test]
     fn image_ntfy_tag() {
-        let c = ClipboardContent::Image { width: 1, height: 1, rgba: vec![0u8; 4] };
+        let c = ClipboardContent::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![0u8; 4],
+        };
         assert_eq!(c.ntfy_tag(), "image");
     }
 
     #[test]
     fn text_serde_round_trip() {
-        let original = ClipboardContent::Text { data: "test".into() };
+        let original = ClipboardContent::Text {
+            data: "test".into(),
+        };
         let json = serde_json::to_string(&original).unwrap();
         let decoded: ClipboardContent = serde_json::from_str(&json).unwrap();
         assert!(matches!(decoded, ClipboardContent::Text { data } if data == "test"));
