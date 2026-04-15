@@ -146,14 +146,7 @@ pub fn run() {
                 use tauri::ActivationPolicy;
                 app.set_activation_policy(ActivationPolicy::Accessory);
             }
-
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = setup(handle).await {
-                    log::error!("Setup failed: {}", e);
-                }
-            });
-            Ok(())
+            setup(app.handle())
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
@@ -168,7 +161,7 @@ pub fn run() {
         .expect("error while running tauri application");
 }
 
-async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let config_path = app.path().app_data_dir()?.join("config.toml");
     log::debug!("App data dir: {:?}", app.path().app_data_dir()?);
 
@@ -203,9 +196,13 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         config.backend.ntfy.topic
     );
 
+    // Read fields before wrapping in Arc — eliminates the need for any async in setup.
+    let initial_paused = config.paused;
+    let backend_host = config.backend.ntfy.host.clone();
+    let backend_topic = config.backend.ntfy.topic.clone();
+
     let config = Arc::new(RwLock::new(config));
     let shutdown = CancellationToken::new();
-    let initial_paused = config.read().await.paused;
     let paused = Arc::new(Mutex::new(initial_paused));
     let last_written: Arc<tokio::sync::Mutex<String>> =
         Arc::new(tokio::sync::Mutex::new(String::new()));
@@ -216,20 +213,11 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let (msg_tx, msg_rx) = mpsc::channel::<InboundMessage>(64);
     let (status_tx, status_rx) = watch::channel(SyncStatus::Disconnected);
 
-    let tray = Arc::new(TrayHandle::build(&app)?);
+    let tray = Arc::new(TrayHandle::build(app)?);
 
-    // Build backend from current config
-    let backend: Arc<NtfyBackend> = {
-        let cfg = config.read().await;
-        let token = load_secret(&app, "clipshift.ntfy_token");
-        Arc::new(NtfyBackend::new(
-            cfg.backend.ntfy.host.clone(),
-            cfg.backend.ntfy.topic.clone(),
-            token,
-        ))
-    };
-    // Shared backend wrapper — updated by save_backend so SyncEngine always publishes
-    // to the current backend without restarting the engine.
+    // Build backend from config fields read above (before wrapping in Arc).
+    let token = load_secret(app, "clipshift.ntfy_token");
+    let backend: Arc<NtfyBackend> = Arc::new(NtfyBackend::new(backend_host, backend_topic, token));
     let backend_shared: Arc<RwLock<Arc<dyn SyncBackend>>> =
         Arc::new(RwLock::new(Arc::clone(&backend) as Arc<dyn SyncBackend>));
 
@@ -279,7 +267,8 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     );
     log::info!("SseTask spawned");
 
-    // Register AppState
+    // Register AppState — happens synchronously before .setup() returns,
+    // so get_config can never race this call.
     app.manage(AppState {
         config: Arc::clone(&config),
         sse_abort: Mutex::new(Some(sse_abort)),
