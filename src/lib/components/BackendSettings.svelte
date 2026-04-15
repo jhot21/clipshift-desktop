@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  export let config: any;
+  import type { AppConfig } from '$lib/types';
+  export let config: AppConfig;
   let host = config.backend.ntfy.host;
   let topic = config.backend.ntfy.topic;
   let maxAttachmentSizeMb: number = config.backend.max_attachment_size_mb ?? 15;

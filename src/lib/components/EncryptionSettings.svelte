@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  export let config: any;
+  import type { AppConfig } from '$lib/types';
+  export let config: AppConfig;
   let enabled = config.crypto.enabled;
   let passphraseSet = config.has_passphrase ?? false;
   let passphrase = ''; let confirm = '';

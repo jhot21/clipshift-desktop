@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import type { AppConfig } from '$lib/types';
   import GeneralSettings from '$lib/components/GeneralSettings.svelte';
   import BackendSettings from '$lib/components/BackendSettings.svelte';
   import EncryptionSettings from '$lib/components/EncryptionSettings.svelte';
 
-  let config: any = null;
+  let config: AppConfig | null = null;
   let bannerDismissed = false;
   $: isFirstRun = config && !config?.backend?.ntfy?.topic;
 

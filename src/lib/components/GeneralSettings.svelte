@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  export let config: any;
+  import type { AppConfig } from '$lib/types';
+  export let config: AppConfig;
   let deviceName = config.device_name;
   let notificationsEnabled = config.notifications_enabled;
   let launchAtLogin = config.launch_at_login ?? false;
