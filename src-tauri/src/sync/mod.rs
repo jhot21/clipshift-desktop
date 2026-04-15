@@ -145,9 +145,8 @@ pub struct SyncEngine {
     pub(crate) app: AppHandle,
     /// Tracks the last value written by inbound sync so the clipboard listener can skip it.
     pub(crate) last_written: Arc<Mutex<String>>,
-    /// Hash of the last RGBA image written to clipboard by inbound sync (echo prevention).
-    /// Written by handle_msg after inbound image clipboard write (Task 8 / inbound image pipeline).
-    #[allow(dead_code)]
+    /// Hash of the last PNG image written to clipboard by inbound sync (echo prevention).
+    /// Matches the hash computed by `hash_png` in clipboard/mod.rs (DefaultHasher over PNG bytes).
     pub(crate) last_written_image_hash: Arc<Mutex<Option<u64>>>,
     /// Last inbound message (possibly encrypted). Updated even when paused.
     pub(crate) last_received: Arc<Mutex<Option<InboundMessage>>>,
@@ -417,7 +416,37 @@ impl SyncEngine {
                     }
                 }
             }
-            // future: Some("image") => { /* decode PNG bytes, write image to clipboard */ }
+            Some("image") => {
+                // PNG bytes are already in final_bytes (Compression::Png passes through unchanged).
+                // Write directly as PNG — write_image_binary takes PNG bytes.
+                let clipboard = self.app.state::<tauri_plugin_clipboard::Clipboard>();
+                match clipboard.write_image_binary(final_bytes.clone()) {
+                    Ok(()) => {
+                        // Hash the PNG bytes for echo prevention (matches hash_png in clipboard/mod.rs).
+                        let hash = {
+                            use std::collections::hash_map::DefaultHasher;
+                            use std::hash::{Hash, Hasher};
+                            let mut hasher = DefaultHasher::new();
+                            final_bytes.hash(&mut hasher);
+                            hasher.finish()
+                        };
+                        *self.last_written_image_hash.lock().await = Some(hash);
+                        log::info!(
+                            "Inbound image sync applied ({} bytes PNG, id={})",
+                            final_bytes.len(),
+                            msg_id
+                        );
+                    }
+                    Err(e) => {
+                        log::error!("Failed to write image to clipboard: {}", e);
+                        self.tray.set_status(SyncStatus::Error(format!(
+                            "Clipboard write failed: {}",
+                            e
+                        )));
+                        return;
+                    }
+                }
+            }
             // future: Some("files") => { /* unzip, write files to clipboard */ }
             Some(t) => {
                 log::debug!(
