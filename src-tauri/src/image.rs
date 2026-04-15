@@ -93,7 +93,7 @@ pub(crate) fn hash_bytes(data: &[u8]) -> u64 {
 /// Suitable for clipboard echo-prevention deduplication within a single
 /// process session. **Not** stable across process restarts or Rust versions;
 /// do not persist or serialize this value.
-pub fn hash_rgba(rgba: &[u8]) -> u64 {
+pub(crate) fn hash_rgba(rgba: &[u8]) -> u64 {
     hash_bytes(rgba)
 }
 
@@ -124,6 +124,13 @@ mod tests {
         let rgba = vec![0u8; 4]; // 1x1 transparent black
         let png = encode_png(1, 1, &rgba).unwrap();
         assert!(!png.is_empty());
+    }
+
+    #[test]
+    fn encode_png_rejects_mismatched_buffer() {
+        // 2x2 image requires 16 bytes (4 channels × 4 pixels), provide only 3
+        let result = encode_png(2, 2, &[0u8; 3]);
+        assert!(result.is_err());
     }
 
     #[test]
