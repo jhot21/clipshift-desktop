@@ -5,7 +5,11 @@
   "windows": ["*"],
   "permissions": [
     "core:default",
-    "clipboard-manager:default",
+    "clipboard:read-all",
+    "clipboard:write-all",
+    "clipboard:allow-start-monitor",
+    "clipboard:allow-stop-monitor",
+    "clipboard:allow-is-monitor-running",
     "notification:default",
     "autostart:default",
     "log:default"

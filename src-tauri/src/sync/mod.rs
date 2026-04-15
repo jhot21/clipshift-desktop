@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use std::sync::Arc;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tokio::sync::{mpsc, watch, Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 
@@ -143,8 +143,10 @@ pub struct SyncEngine {
     pub(crate) passphrase_fn: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     /// Used to write received clipboard content.
     pub(crate) app: AppHandle,
-    /// Tracks the last value written by inbound sync so the clipboard poller can skip it.
+    /// Tracks the last value written by inbound sync so the clipboard listener can skip it.
     pub(crate) last_written: Arc<Mutex<String>>,
+    /// Hash of the last RGBA image written to clipboard by inbound sync (echo prevention).
+    pub(crate) last_written_image_hash: Arc<Mutex<Option<u64>>>,
     /// Last inbound message (possibly encrypted). Updated even when paused.
     pub(crate) last_received: Arc<Mutex<Option<InboundMessage>>>,
 }
@@ -380,8 +382,8 @@ impl SyncEngine {
                         return;
                     }
                 };
-                use tauri_plugin_clipboard_manager::ClipboardExt;
-                match self.app.clipboard().write_text(text.clone()) {
+                let clipboard = self.app.state::<tauri_plugin_clipboard::Clipboard>();
+                match clipboard.write_text(text.clone()) {
                     Ok(()) => {
                         log::info!("Inbound sync applied ({} chars)", text.chars().count());
                         *self.last_written.lock().await = text;

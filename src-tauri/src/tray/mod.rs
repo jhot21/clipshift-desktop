@@ -268,9 +268,10 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
                 use crate::clipboard::content::ClipboardContent;
                 use crate::commands::AppState;
                 use crate::types::ClipEvent;
-                use tauri_plugin_clipboard_manager::ClipboardExt;
+                use tauri::Manager;
 
-                let text = match app.clipboard().read_text() {
+                let clipboard = app.state::<tauri_plugin_clipboard::Clipboard>();
+                let text = match clipboard.read_text() {
                     Ok(t) if !t.is_empty() => t,
                     _ => {
                         log::debug!("Send Clipboard: clipboard empty or unreadable, skipping");
@@ -290,7 +291,7 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
             tauri::async_runtime::spawn(async move {
                 use crate::commands::AppState;
                 use crate::crypto;
-                use tauri_plugin_clipboard_manager::ClipboardExt;
+                use tauri::Manager;
 
                 let state = app.state::<AppState>();
                 let last = state.last_received.lock().await;
@@ -369,7 +370,8 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
                     }
                 };
 
-                let _ = app.clipboard().write_text(text.clone());
+                let clipboard = app.state::<tauri_plugin_clipboard::Clipboard>();
+                let _ = clipboard.write_text(text.clone());
                 *state.last_written.lock().await = text;
                 log::debug!("Set Clipboard: applied last received message");
             });

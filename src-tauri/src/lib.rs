@@ -114,7 +114,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(log_builder.build())
-        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_clipboard::init())
         .plugin(tauri_plugin_keyring::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -209,6 +209,7 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let paused = Arc::new(Mutex::new(initial_paused));
     let last_written: Arc<tokio::sync::Mutex<String>> =
         Arc::new(tokio::sync::Mutex::new(String::new()));
+    let last_written_image_hash: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
     let last_received: Arc<tokio::sync::Mutex<Option<InboundMessage>>> =
         Arc::new(tokio::sync::Mutex::new(None));
     let (clip_tx, clip_rx) = mpsc::channel::<ClipEvent>(64);
@@ -258,17 +259,18 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         passphrase_fn,
         app: app.clone(),
         last_written: Arc::clone(&last_written),
+        last_written_image_hash: Arc::clone(&last_written_image_hash),
         last_received: Arc::clone(&last_received),
     };
 
-    // Spawn tasks
-    clipboard::spawn(
+    // Register event-driven clipboard listeners
+    clipboard::register_listeners(
         app.clone(),
         clip_tx.clone(),
         Arc::clone(&last_written),
-        shutdown.clone(),
+        Arc::clone(&last_written_image_hash),
     );
-    log::info!("ClipboardTask spawned");
+    log::info!("Clipboard listeners registered");
     let sse_abort = sse_task::spawn(
         Arc::clone(&backend) as Arc<dyn crate::backend::SyncBackend>,
         msg_tx.clone(),
@@ -290,6 +292,7 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         last_received: Arc::clone(&last_received),
         clip_tx: clip_tx.clone(),
         last_written: Arc::clone(&last_written),
+        last_written_image_hash: Arc::clone(&last_written_image_hash),
     });
 
     if initial_paused {
