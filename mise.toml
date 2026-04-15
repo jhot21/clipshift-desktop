@@ -3,3 +3,6 @@ node = "lts"
 "npm:@tauri-apps/cli" = "latest"
 "npm:vite" = "latest"
 rust = "1"
+
+[env]
+TASK_X_REMOTE_TASKFILES = "1"

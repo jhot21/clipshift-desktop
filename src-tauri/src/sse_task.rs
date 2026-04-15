@@ -7,6 +7,22 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{sleep, Duration};
 use tokio_util::sync::CancellationToken;
 
+/// Spawn SseTask and return its AbortHandle for forced reconnect.
+///
+/// Uses `tauri::async_runtime::spawn` instead of `tokio::spawn` so this is safe
+/// to call from a synchronous context (e.g. the Tauri setup callback on the main
+/// thread) where no Tokio executor context is active.
+pub fn spawn(
+    backend: Arc<dyn SyncBackend>,
+    msg_tx: mpsc::Sender<InboundMessage>,
+    status_tx: watch::Sender<SyncStatus>,
+    shutdown: CancellationToken,
+) -> tokio::task::AbortHandle {
+    tauri::async_runtime::spawn(run(backend, msg_tx, status_tx, shutdown))
+        .inner()
+        .abort_handle()
+}
+
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
@@ -69,12 +85,3 @@ pub async fn run(
     }
 }
 
-/// Spawn SseTask and return its AbortHandle for forced reconnect.
-pub fn spawn(
-    backend: Arc<dyn SyncBackend>,
-    msg_tx: mpsc::Sender<InboundMessage>,
-    status_tx: watch::Sender<SyncStatus>,
-    shutdown: CancellationToken,
-) -> tokio::task::AbortHandle {
-    tokio::spawn(run(backend, msg_tx, status_tx, shutdown)).abort_handle()
-}

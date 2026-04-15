@@ -5,6 +5,9 @@ includes:
     taskfile: ./Taskfile_{{OS}}.yaml
     flatten: true
     optional: true
+  git:
+    taskfile: https://codeberg.org/jhot/taskfiles/raw/branch/main/git.yaml
+    flatten: false
 
 tasks:
   dev:
