@@ -144,8 +144,7 @@ impl SyncEngine {
         // add match arms here following the same pattern as Text.
         let data = match &content {
             ClipboardContent::Text { data } => data,
-            // future: ClipboardContent::Image { .. } => { ... return; }
-            // future: ClipboardContent::Files { .. } => { ... return; }
+            ClipboardContent::Image { .. } => return, // TODO: image sync not yet implemented
         };
 
         let passphrase = if crypto_enabled {
