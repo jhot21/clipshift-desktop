@@ -190,16 +190,11 @@ impl SyncEngine {
         let crypto_enabled = cfg.crypto.enabled;
         let device_id = cfg.device_id.clone();
         let device_name = cfg.device_name.clone();
+        let max_attachment_bytes =
+            (cfg.backend.max_attachment_size_mb as usize) * 1024 * 1024;
         drop(cfg);
 
-        // Extension point: when image/file clipboard types are added,
-        // add match arms here following the same pattern as Text.
-        let data = match &content {
-            ClipboardContent::Text { data } => data,
-            ClipboardContent::Image { .. } => return, // TODO: image sync not yet implemented
-        };
-
-        let passphrase = if crypto_enabled {
+        let passphrase: Option<String> = if crypto_enabled {
             match (self.passphrase_fn)() {
                 Some(p) => Some(p),
                 None => {
@@ -212,20 +207,41 @@ impl SyncEngine {
             None
         };
 
-        let (payload, encrypted) =
-            match text_to_payload(data, crypto_enabled, passphrase.as_deref()) {
-                Ok(result) => result,
-                Err(e) => {
-                    log::error!("Outbound preparation failed: {}", e);
-                    self.tray.set_status(SyncStatus::Error(e.to_string()));
-                    return;
+        let (payload, encrypted, content_type) = match &content {
+            ClipboardContent::Text { data } => {
+                match text_to_payload(data, crypto_enabled, passphrase.as_deref()) {
+                    Ok((payload, encrypted)) => (payload, encrypted, "text"),
+                    Err(e) => {
+                        log::error!("Outbound preparation failed: {}", e);
+                        self.tray.set_status(SyncStatus::Error(e.to_string()));
+                        return;
+                    }
                 }
-            };
+            }
+            ClipboardContent::Image { width, height, rgba } => {
+                match image_to_payload(
+                    *width,
+                    *height,
+                    rgba,
+                    max_attachment_bytes,
+                    crypto_enabled,
+                    passphrase.as_deref(),
+                ) {
+                    Ok(None) => return, // silent skip — PNG too large
+                    Ok(Some((payload, encrypted))) => (payload, encrypted, "image"),
+                    Err(e) => {
+                        log::error!("Image outbound preparation failed: {}", e);
+                        self.tray.set_status(SyncStatus::Error(e.to_string()));
+                        return;
+                    }
+                }
+            }
+        };
 
         let outbound = OutboundMessage {
             device_name,
             device_id,
-            content_type: "text".into(),
+            content_type: content_type.into(),
             payload,
             encrypted,
             timestamp: chrono::Utc::now().timestamp_millis(),
@@ -233,7 +249,8 @@ impl SyncEngine {
         };
 
         log::debug!(
-            "Publishing outbound (encrypted={} force={})",
+            "Publishing outbound (type={} encrypted={} force={})",
+            content_type,
             outbound.encrypted,
             force
         );
