@@ -1,5 +1,10 @@
 /// Encode raw RGBA bytes to a PNG-formatted byte buffer.
+///
 /// `rgba` must be exactly `width * height * 4` bytes (row-major, top-to-bottom).
+///
+/// # Errors
+/// Returns `AppError::Backend` if the pixel buffer length does not match
+/// `width * height * 4`, or if PNG header/data writing fails.
 pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, crate::error::AppError> {
     let mut buf = Vec::new();
     let mut encoder = png::Encoder::new(&mut buf, width, height);
@@ -22,6 +27,17 @@ pub fn decode_png(png_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), crate::error:
     let mut reader = decoder
         .read_info()
         .map_err(|e| crate::error::AppError::Backend(format!("PNG decode info: {}", e)))?;
+
+    // Validate that the source image is RGBA/8-bit; other types are not supported
+    // and would produce a buffer that is not 4 bytes-per-pixel.
+    let info = reader.info();
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return Err(crate::error::AppError::Backend(format!(
+            "PNG decode: unsupported color type {:?}/{:?}, expected RGBA/8",
+            info.color_type, info.bit_depth
+        )));
+    }
+
     let mut buf = vec![0u8; reader.output_buffer_size()];
     let frame_info = reader
         .next_frame(&mut buf)
@@ -30,6 +46,11 @@ pub fn decode_png(png_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), crate::error:
     Ok((frame_info.width, frame_info.height, buf))
 }
 
+/// Compute a fast, non-cryptographic u64 hash of raw RGBA bytes.
+///
+/// Suitable for clipboard echo-prevention deduplication within a single
+/// process session. **Not** stable across process restarts or Rust versions;
+/// do not persist or serialize this value.
 pub fn hash_rgba(rgba: &[u8]) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -71,6 +92,22 @@ mod tests {
     fn decode_png_rejects_garbage() {
         let result = decode_png(b"not a png");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn decode_png_rejects_non_rgba_color_type() {
+        // Encode an RGB (not RGBA) PNG
+        let mut buf = Vec::new();
+        let mut encoder = png::Encoder::new(&mut buf, 2, 2);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[255u8, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]).unwrap();
+        drop(writer);
+        let result = decode_png(&buf);
+        assert!(result.is_err(), "expected error for non-RGBA PNG");
+        let msg = result.unwrap_err().to_string();
+        assert!(msg.contains("unsupported color type"), "error message: {msg}");
     }
 
     #[test]
