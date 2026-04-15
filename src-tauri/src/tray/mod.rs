@@ -154,31 +154,29 @@ impl TrayHandle {
         if let Some(w) = self.app.get_webview_window(crate::SETTINGS_WINDOW_LABEL) {
             let _ = w.show();
             let _ = w.set_focus();
-        } else {
-            if let Ok(w) = tauri::WebviewWindowBuilder::new(
-                &self.app,
-                crate::SETTINGS_WINDOW_LABEL,
-                tauri::WebviewUrl::App("index.html".into()),
-            )
-            .title("ClipSHIFT Settings")
-            .inner_size(480.0, 620.0)
-            .resizable(false)
-            .build()
-            {
-                let _ = w.set_focus();
-                // On Linux, WebKitGTK's GPU process fails to initialize EGL in some
-                // configurations (e.g. Bazzite/KDE), leaving the window blank. Disabling
-                // hardware acceleration forces Cairo/pixman software rendering instead.
-                #[cfg(target_os = "linux")]
-                let _ = w.with_webview(|webview| {
-                    use webkit2gtk::{SettingsExt, WebViewExt};
-                    if let Some(settings) = webview.inner().settings() {
-                        settings.set_hardware_acceleration_policy(
-                            webkit2gtk::HardwareAccelerationPolicy::Never,
-                        );
-                    }
-                });
-            }
+        } else if let Ok(w) = tauri::WebviewWindowBuilder::new(
+            &self.app,
+            crate::SETTINGS_WINDOW_LABEL,
+            tauri::WebviewUrl::App("index.html".into()),
+        )
+        .title("ClipSHIFT Settings")
+        .inner_size(480.0, 620.0)
+        .resizable(false)
+        .build()
+        {
+            let _ = w.set_focus();
+            // On Linux, WebKitGTK's GPU process fails to initialize EGL in some
+            // configurations (e.g. Bazzite/KDE), leaving the window blank. Disabling
+            // hardware acceleration forces Cairo/pixman software rendering instead.
+            #[cfg(target_os = "linux")]
+            let _ = w.with_webview(|webview| {
+                use webkit2gtk::{SettingsExt, WebViewExt};
+                if let Some(settings) = webview.inner().settings() {
+                    settings.set_hardware_acceleration_policy(
+                        webkit2gtk::HardwareAccelerationPolicy::Never,
+                    );
+                }
+            });
         }
     }
 }

@@ -54,7 +54,6 @@ pub fn register_listeners(
 
                 // Prefer text over image (text is more common and cheaper to read).
                 let has_text = clipboard.has_text().unwrap_or(false);
-                let has_image = clipboard.has_image().unwrap_or(false);
 
                 if has_text {
                     let text = match clipboard.read_text() {
@@ -78,11 +77,11 @@ pub fn register_listeners(
                             "Clipboard text change detected: {} chars",
                             text_clone.chars().count()
                         );
-                        let _ = clip_tx.try_send(ClipEvent::Changed(ClipboardContent::Text {
-                            data: text_clone,
-                        }));
+                        if clip_tx.try_send(ClipEvent::Changed(ClipboardContent::Text { data: text_clone })).is_err() {
+                            log::warn!("clipboard: event channel full, dropping text change event");
+                        }
                     });
-                } else if has_image {
+                } else if clipboard.has_image().unwrap_or(false) {
                     let png_bytes = match clipboard.read_image_binary() {
                         Ok(b) => b,
                         Err(e) => {
@@ -117,7 +116,9 @@ pub fn register_listeners(
                             png_bytes.len()
                         );
                         let content = ClipboardContent::Image { width, height, rgba };
-                        let _ = clip_tx.try_send(ClipEvent::Changed(content));
+                        if clip_tx.try_send(ClipEvent::Changed(content)).is_err() {
+                            log::warn!("clipboard: event channel full, dropping image change event");
+                        }
                     });
                 }
             },
