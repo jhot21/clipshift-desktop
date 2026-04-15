@@ -77,6 +77,56 @@ pub(crate) fn text_to_payload(
     }
 }
 
+/// Prepare the outbound payload and encrypted flag for an image clipboard event.
+/// Returns `Ok(None)` when the encoded PNG exceeds `max_attachment_bytes` (silent skip).
+/// Returns `Ok(Some((payload, encrypted)))` on success.
+///
+/// Order: encode PNG first, then encrypt. PNG is already compressed; no gzip step.
+pub(crate) fn image_to_payload(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    max_attachment_bytes: usize,
+    crypto_enabled: bool,
+    passphrase: Option<&str>,
+) -> Result<Option<(OutboundPayload, bool)>, crate::error::AppError> {
+    let png_bytes = crate::image::encode_png(width, height, rgba)?;
+
+    if png_bytes.len() > max_attachment_bytes {
+        log::debug!(
+            "Image PNG too large ({} bytes > {} byte limit), skipping",
+            png_bytes.len(),
+            max_attachment_bytes
+        );
+        return Ok(None);
+    }
+
+    if crypto_enabled {
+        let p = passphrase.ok_or_else(|| {
+            crate::error::AppError::Backend("No passphrase configured".into())
+        })?;
+        let encrypted_bytes =
+            crypto::encrypt_raw(&png_bytes, p).map_err(crate::error::AppError::Crypto)?;
+        Ok(Some((
+            OutboundPayload::Attachment {
+                bytes: encrypted_bytes,
+                filename: "clipshift.png".into(),
+                compression: Some(Compression::Png),
+            },
+            true,
+        )))
+    } else {
+        Ok(Some((
+            OutboundPayload::Attachment {
+                bytes: png_bytes,
+                filename: "clipshift.png".into(),
+                compression: Some(Compression::Png),
+            },
+            false,
+        )))
+    }
+}
+
 pub struct SyncEngine {
     pub(crate) clip_rx: mpsc::Receiver<ClipEvent>,
     pub(crate) msg_rx: mpsc::Receiver<InboundMessage>,
@@ -369,7 +419,7 @@ mod tests {
 
     // Helper: extracted from SyncEngine so it can be tested without AppHandle.
     // If this import fails, run step 3 first.
-    use super::text_to_payload;
+    use super::{image_to_payload, text_to_payload};
 
     #[test]
     fn small_text_produces_body() {
@@ -453,6 +503,49 @@ mod tests {
             assert_eq!(decoded[0], 1);
         } else {
             panic!("expected Body variant");
+        }
+    }
+
+    #[test]
+    fn image_payload_unencrypted_produces_png_attachment() {
+        // 2x2 red RGBA image
+        let rgba = vec![255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255];
+        let result = image_to_payload(2, 2, &rgba, 15 * 1024 * 1024, false, None).unwrap();
+        let (payload, encrypted) = result.expect("should not be None — image fits in limit");
+        assert!(!encrypted);
+        assert!(
+            matches!(
+                &payload,
+                OutboundPayload::Attachment { filename, compression: Some(Compression::Png), .. }
+                if filename == "clipshift.png"
+            ),
+            "expected Attachment with filename='clipshift.png' and Compression::Png"
+        );
+    }
+
+    #[test]
+    fn image_payload_exceeds_limit_returns_none() {
+        let rgba = vec![255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255];
+        // Limit of 1 byte — any PNG will be larger
+        let result = image_to_payload(2, 2, &rgba, 1, false, None).unwrap();
+        assert!(result.is_none(), "expected None (image too large)");
+    }
+
+    #[test]
+    fn image_payload_encrypted_decrypts_to_original_png() {
+        let rgba = vec![255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255];
+        let result = image_to_payload(2, 2, &rgba, 15 * 1024 * 1024, true, Some("secret")).unwrap();
+        let (payload, encrypted) = result.expect("should fit in limit");
+        assert!(encrypted);
+        if let OutboundPayload::Attachment { bytes, compression: Some(Compression::Png), filename } = payload {
+            assert_eq!(filename, "clipshift.png");
+            let png_bytes = crate::crypto::decrypt_raw(&bytes, "secret").unwrap();
+            let (w, h, decoded_rgba) = crate::image::decode_png(&png_bytes).unwrap();
+            assert_eq!(w, 2);
+            assert_eq!(h, 2);
+            assert_eq!(decoded_rgba, rgba);
+        } else {
+            panic!("expected Attachment with Compression::Png");
         }
     }
 }
