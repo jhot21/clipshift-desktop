@@ -433,7 +433,9 @@ impl SyncEngine {
                 }
             },
             Some(Compression::Png) => plaintext_bytes,
-            Some(Compression::Jpeg) | Some(Compression::WebP) | Some(Compression::Heic) => plaintext_bytes,
+            Some(Compression::Jpeg) | Some(Compression::WebP) | Some(Compression::Heic) => {
+                plaintext_bytes
+            }
             None => plaintext_bytes,
         };
 
