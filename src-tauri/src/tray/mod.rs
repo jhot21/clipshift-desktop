@@ -234,16 +234,42 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
                 use tauri::Manager;
 
                 let clipboard = app.state::<tauri_plugin_clipboard::Clipboard>();
-                let text = match clipboard.read_text() {
-                    Ok(t) if !t.is_empty() => t,
-                    _ => {
-                        log::debug!("Send Clipboard: clipboard empty or unreadable, skipping");
-                        return;
+
+                // Try text first (more common, cheaper), then fall back to image.
+                let content = if clipboard.has_text().unwrap_or(false) {
+                    match clipboard.read_text() {
+                        Ok(t) if !t.is_empty() => ClipboardContent::Text { data: t },
+                        _ => {
+                            log::debug!("Send Clipboard: text empty or unreadable, skipping");
+                            return;
+                        }
                     }
+                } else if clipboard.has_image().unwrap_or(false) {
+                    let png_bytes = match clipboard.read_image_binary() {
+                        Ok(b) => b,
+                        Err(e) => {
+                            log::debug!("Send Clipboard: image unreadable: {e}");
+                            return;
+                        }
+                    };
+                    let (width, height, rgba) = match crate::image::decode_png(&png_bytes) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            log::warn!("Send Clipboard: failed to decode PNG: {e}");
+                            return;
+                        }
+                    };
+                    ClipboardContent::Image {
+                        width,
+                        height,
+                        rgba,
+                    }
+                } else {
+                    log::debug!("Send Clipboard: clipboard empty or unsupported format, skipping");
+                    return;
                 };
 
                 let state = app.state::<AppState>();
-                let content = ClipboardContent::Text { data: text };
                 if let Err(e) = state.clip_tx.send(ClipEvent::ForceSend(content)).await {
                     log::warn!("Send Clipboard: failed to send ForceSend event: {e}");
                 }
