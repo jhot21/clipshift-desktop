@@ -141,6 +141,7 @@ impl SyncBackend for NtfyBackend {
 
                 let compression_tag = compression.as_ref().map(|c| match c {
                     Compression::Gzip => "compression:gzip",
+                    Compression::Png => "compression:png",
                 });
                 let tags = Self::build_tags(msg, compression_tag);
                 let tags_str = tags.join(",");

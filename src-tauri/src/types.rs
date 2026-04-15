@@ -6,7 +6,9 @@ use crate::clipboard::content::ClipboardContent;
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Compression {
     Gzip,
-    // future: algorithm variants for image (PNG) and file (Zip) content types
+    /// Images are PNG-encoded (already compressed); this tag tells the receiver
+    /// to decode PNG→RGBA rather than gunzip.
+    Png,
 }
 
 /// Typed payload for an outbound message.

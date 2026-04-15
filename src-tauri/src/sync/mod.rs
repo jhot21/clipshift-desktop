@@ -316,6 +316,7 @@ impl SyncEngine {
                     return;
                 }
             },
+            Some(Compression::Png) => plaintext_bytes,
             None => plaintext_bytes,
         };
 
