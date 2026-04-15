@@ -46,17 +46,23 @@ pub fn decode_png(png_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), crate::error:
     Ok((frame_info.width, frame_info.height, buf))
 }
 
+/// Fast non-cryptographic hash of arbitrary bytes for clipboard echo prevention.
+/// Uses `DefaultHasher` — stable within a process session only (not across restarts).
+pub(crate) fn hash_bytes(data: &[u8]) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    data.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// Compute a fast, non-cryptographic u64 hash of raw RGBA bytes.
 ///
 /// Suitable for clipboard echo-prevention deduplication within a single
 /// process session. **Not** stable across process restarts or Rust versions;
 /// do not persist or serialize this value.
 pub fn hash_rgba(rgba: &[u8]) -> u64 {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
-    rgba.hash(&mut hasher);
-    hasher.finish()
+    hash_bytes(rgba)
 }
 
 #[cfg(test)]

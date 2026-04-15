@@ -131,9 +131,5 @@ pub fn register_listeners(
 /// Compute a fast, non-cryptographic u64 hash of PNG bytes for echo prevention.
 /// Uses the same approach as `image::hash_rgba` — stable within a process session only.
 fn hash_png(png_bytes: &[u8]) -> u64 {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
-    png_bytes.hash(&mut hasher);
-    hasher.finish()
+    crate::image::hash_bytes(png_bytes)
 }

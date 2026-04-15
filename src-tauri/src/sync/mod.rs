@@ -419,21 +419,17 @@ impl SyncEngine {
             Some("image") => {
                 // PNG bytes are already in final_bytes (Compression::Png passes through unchanged).
                 // Write directly as PNG — write_image_binary takes PNG bytes.
+                use tauri::Manager;
                 let clipboard = self.app.state::<tauri_plugin_clipboard::Clipboard>();
-                match clipboard.write_image_binary(final_bytes.clone()) {
+                // Hash and capture len before moving final_bytes into write_image_binary.
+                let hash = crate::image::hash_bytes(&final_bytes);
+                let byte_len = final_bytes.len();
+                match clipboard.write_image_binary(final_bytes) {
                     Ok(()) => {
-                        // Hash the PNG bytes for echo prevention (matches hash_png in clipboard/mod.rs).
-                        let hash = {
-                            use std::collections::hash_map::DefaultHasher;
-                            use std::hash::{Hash, Hasher};
-                            let mut hasher = DefaultHasher::new();
-                            final_bytes.hash(&mut hasher);
-                            hasher.finish()
-                        };
                         *self.last_written_image_hash.lock().await = Some(hash);
                         log::info!(
                             "Inbound image sync applied ({} bytes PNG, id={})",
-                            final_bytes.len(),
+                            byte_len,
                             msg_id
                         );
                     }
