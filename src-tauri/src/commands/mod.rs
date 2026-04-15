@@ -107,18 +107,19 @@ pub async fn save_general(
         notifications_enabled,
         launch_at_login
     );
-    let mut cfg = state.config.write().await;
-    cfg.device_name = device_name;
-    cfg.notifications_enabled = notifications_enabled;
-    save_config_to_disk(&cfg, &app)?;
-    drop(cfg);
+    // Apply autostart side effect first — if it fails, leave disk config unchanged.
     use tauri_plugin_autostart::ManagerExt;
     if launch_at_login {
         app.autolaunch().enable()
     } else {
         app.autolaunch().disable()
     }
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+
+    let mut cfg = state.config.write().await;
+    cfg.device_name = device_name;
+    cfg.notifications_enabled = notifications_enabled;
+    save_config_to_disk(&cfg, &app)
 }
 
 /// Resolves a tri-state token update into (active_token, optional_keychain_op).
@@ -163,14 +164,7 @@ pub async fn save_backend(
     }
     validate_topic(&topic)?;
 
-    {
-        let mut cfg = state.config.write().await;
-        cfg.backend.ntfy.host = host.clone();
-        cfg.backend.ntfy.topic = topic.clone();
-        cfg.backend.max_attachment_size_mb = max_attachment_size_mb;
-        save_config_to_disk(&cfg, &app)?;
-    }
-
+    // Apply keyring side effect first — if it fails, leave disk config unchanged.
     use tauri_plugin_keyring::KeyringExt;
     let existing = app
         .keyring()
@@ -188,6 +182,14 @@ pub async fn save_backend(
                 let _ = app.keyring().delete_password("clipshift", &key);
             }
         }
+    }
+
+    {
+        let mut cfg = state.config.write().await;
+        cfg.backend.ntfy.host = host.clone();
+        cfg.backend.ntfy.topic = topic.clone();
+        cfg.backend.max_attachment_size_mb = max_attachment_size_mb;
+        save_config_to_disk(&cfg, &app)?;
     }
 
     // Abort old SseTask and spawn a fresh one with the new backend config.
