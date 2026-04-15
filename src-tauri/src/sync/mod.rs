@@ -456,8 +456,11 @@ impl SyncEngine {
             }
         }
 
-        // 6. Notify
-        self.notification_batcher.feed(msg_device_name).await;
+        // 6. Notify (only if notifications are enabled in config)
+        let notifications_enabled = self.config.read().await.notifications_enabled;
+        if notifications_enabled {
+            self.notification_batcher.feed(msg_device_name).await;
+        }
     }
 }
 
