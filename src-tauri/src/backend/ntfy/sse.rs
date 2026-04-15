@@ -122,6 +122,9 @@ fn parse_line(line: &str) -> Option<ParsedEvent> {
             compressed = match v {
                 "gzip" => Some(Compression::Gzip),
                 "png" => Some(Compression::Png),
+                "jpeg" => Some(Compression::Jpeg),
+                "webp" => Some(Compression::WebP),
+                "heic" => Some(Compression::Heic),
                 other => {
                     log::debug!("Unknown compression algorithm: {}", other);
                     None
@@ -497,5 +500,55 @@ mod tests {
         let events = p.push(&bytes);
         assert_eq!(events.len(), 1);
         assert!(events[0].compressed.is_none());
+    }
+
+    fn image_attachment_json_line(id: &str, title: &str, url: &str, compression_tag: &str) -> Vec<u8> {
+        let tags = vec![
+            "v:1".to_string(),
+            "did:uuid".to_string(),
+            "type:image".to_string(),
+            "ts:0".to_string(),
+            format!("compression:{}", compression_tag),
+        ];
+        let line = serde_json::json!({
+            "id": id, "event": "message", "topic": "test",
+            "title": title,
+            "message": "clipshift",
+            "tags": tags,
+            "attachment": {
+                "name": "clipshift.jpg",
+                "url": url,
+                "size": 12345,
+                "expires": 9_999_999
+            }
+        });
+        format!("{}\n", line).into_bytes()
+    }
+
+    #[test]
+    fn parses_compression_jpeg_tag() {
+        let mut p = JsonStreamParser::new();
+        let bytes = image_attachment_json_line("id1", "Pixel", "https://ntfy.sh/f/img.jpg", "jpeg");
+        let events = p.push(&bytes);
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0].compressed, Some(Compression::Jpeg)));
+    }
+
+    #[test]
+    fn parses_compression_webp_tag() {
+        let mut p = JsonStreamParser::new();
+        let bytes = image_attachment_json_line("id2", "Pixel", "https://ntfy.sh/f/img.webp", "webp");
+        let events = p.push(&bytes);
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0].compressed, Some(Compression::WebP)));
+    }
+
+    #[test]
+    fn parses_compression_heic_tag() {
+        let mut p = JsonStreamParser::new();
+        let bytes = image_attachment_json_line("id3", "Pixel", "https://ntfy.sh/f/img.heic", "heic");
+        let events = p.push(&bytes);
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0].compressed, Some(Compression::Heic)));
     }
 }
