@@ -802,6 +802,7 @@ dependencies = [
  "hostname",
  "keyring",
  "log",
+ "png 0.17.16",
  "rand 0.8.5",
  "reqwest 0.12.28",
  "serde",

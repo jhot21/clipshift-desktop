@@ -6,6 +6,7 @@ pub mod compression;
 pub mod config;
 pub mod crypto;
 pub mod error;
+pub mod image;
 pub mod sse_task;
 pub mod sync;
 pub mod tray;
