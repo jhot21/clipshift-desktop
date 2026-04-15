@@ -72,6 +72,7 @@ impl TrayHandle {
 
     pub fn set_status(&self, status: SyncStatus) {
         let label = match &status {
+            SyncStatus::Connecting => "ClipSHIFT — Connecting",
             SyncStatus::Connected => "ClipSHIFT — Connected",
             SyncStatus::Disconnected => "ClipSHIFT — Disconnected",
             SyncStatus::Error(_) => "ClipSHIFT — Error",

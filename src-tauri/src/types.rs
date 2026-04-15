@@ -84,6 +84,7 @@ pub struct OutboundMessage {
 /// SyncEngine writes Error/Paused directly to TrayHandle (not via watch channel).
 #[derive(Clone, PartialEq, Debug)]
 pub enum SyncStatus {
+    Connecting,
     Connected,
     Disconnected,
     Error(String),
