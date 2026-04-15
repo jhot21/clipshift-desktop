@@ -502,7 +502,12 @@ mod tests {
         assert!(events[0].compressed.is_none());
     }
 
-    fn image_attachment_json_line(id: &str, title: &str, url: &str, compression_tag: &str) -> Vec<u8> {
+    fn image_attachment_json_line(
+        id: &str,
+        title: &str,
+        url: &str,
+        compression_tag: &str,
+    ) -> Vec<u8> {
         let tags = vec![
             "v:1".to_string(),
             "did:uuid".to_string(),
@@ -537,7 +542,8 @@ mod tests {
     #[test]
     fn parses_compression_webp_tag() {
         let mut p = JsonStreamParser::new();
-        let bytes = image_attachment_json_line("id2", "Pixel", "https://ntfy.sh/f/img.webp", "webp");
+        let bytes =
+            image_attachment_json_line("id2", "Pixel", "https://ntfy.sh/f/img.webp", "webp");
         let events = p.push(&bytes);
         assert_eq!(events.len(), 1);
         assert!(matches!(events[0].compressed, Some(Compression::WebP)));
@@ -546,7 +552,8 @@ mod tests {
     #[test]
     fn parses_compression_heic_tag() {
         let mut p = JsonStreamParser::new();
-        let bytes = image_attachment_json_line("id3", "Pixel", "https://ntfy.sh/f/img.heic", "heic");
+        let bytes =
+            image_attachment_json_line("id3", "Pixel", "https://ntfy.sh/f/img.heic", "heic");
         let events = p.push(&bytes);
         assert_eq!(events.len(), 1);
         assert!(matches!(events[0].compressed, Some(Compression::Heic)));
