@@ -25,9 +25,26 @@ fn default_log_level_str() -> String {
     "info".into()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackendConfig {
     pub ntfy: NtfyConfig,
+    /// Maximum attachment size in MB. Attachments (images, large text) exceeding this
+    /// are silently skipped. Default 15 matches public ntfy.sh server limit.
+    #[serde(default = "default_max_attachment_size_mb")]
+    pub max_attachment_size_mb: u64,
+}
+
+fn default_max_attachment_size_mb() -> u64 {
+    15
+}
+
+impl Default for BackendConfig {
+    fn default() -> Self {
+        Self {
+            ntfy: NtfyConfig::default(),
+            max_attachment_size_mb: default_max_attachment_size_mb(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,5 +208,37 @@ mod tests {
         config.save(&path).unwrap();
         let loaded = AppConfig::load(&path).unwrap().unwrap();
         assert!(loaded.paused);
+    }
+
+    #[test]
+    fn max_attachment_size_defaults_to_15_when_absent() {
+        let toml = r#"
+            device_id = "abc"
+            device_name = "Test"
+            notifications_enabled = true
+            log_level = "info"
+            [backend.ntfy]
+            host = "https://ntfy.sh"
+            topic = ""
+        "#;
+        let cfg: AppConfig = toml::from_str(toml).unwrap();
+        assert_eq!(cfg.backend.max_attachment_size_mb, 15);
+    }
+
+    #[test]
+    fn max_attachment_size_round_trips() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut config = AppConfig::new_first_run("Test Device");
+        config.backend.max_attachment_size_mb = 50;
+        config.save(&path).unwrap();
+        let loaded = AppConfig::load(&path).unwrap().unwrap();
+        assert_eq!(loaded.backend.max_attachment_size_mb, 50);
+    }
+
+    #[test]
+    fn new_first_run_has_15mb_default() {
+        let config = AppConfig::new_first_run("Test Device");
+        assert_eq!(config.backend.max_attachment_size_mb, 15);
     }
 }
