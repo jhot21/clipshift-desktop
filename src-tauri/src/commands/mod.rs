@@ -150,14 +150,24 @@ pub async fn save_backend(
     host: String,
     topic: String,
     token: Option<Option<String>>,
+    max_attachment_size_mb: u64,
 ) -> Result<(), String> {
-    log::debug!("Command: save_backend host={} topic={}", host, topic);
+    log::debug!(
+        "Command: save_backend host={} topic={} max_attachment_size_mb={}",
+        host,
+        topic,
+        max_attachment_size_mb
+    );
+    if max_attachment_size_mb == 0 {
+        return Err("Max attachment size must be at least 1 MB".into());
+    }
     validate_topic(&topic)?;
 
     {
         let mut cfg = state.config.write().await;
         cfg.backend.ntfy.host = host.clone();
         cfg.backend.ntfy.topic = topic.clone();
+        cfg.backend.max_attachment_size_mb = max_attachment_size_mb;
         save_config_to_disk(&cfg, &app)?;
     }
 
