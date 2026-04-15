@@ -42,6 +42,19 @@ Download the latest release for your platform from the [Releases](../../releases
 
 ### Prerequisites
 
+### System dependencies
+
+`libheif` is required for HEIC/HEIF image support:
+
+| Platform | Command |
+|----------|---------|
+| macOS | `brew install libheif` |
+| Ubuntu/Debian | `sudo apt-get install libheif-dev` |
+| Arch Linux | `sudo pacman -S libheif` |
+| Windows | `vcpkg install libheif:x64-windows` |
+
+`mise install` and `task install` do **not** install system libraries — run the above before `task dev` or `task build`.
+
 Install [mise](https://mise.jdx.dev), then from the repo root:
 
 ```sh
