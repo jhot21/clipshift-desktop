@@ -121,6 +121,7 @@ fn parse_line(line: &str) -> Option<ParsedEvent> {
         } else if let Some(v) = tag.strip_prefix("compression:") {
             compressed = match v {
                 "gzip" => Some(Compression::Gzip),
+                "png" => Some(Compression::Png),
                 other => {
                     log::debug!("Unknown compression algorithm: {}", other);
                     None
@@ -375,6 +376,29 @@ mod tests {
         assert_eq!(events[0].body.as_deref(), Some("hello"));
     }
 
+    fn png_attachment_json_line(id: &str, title: &str, attachment_url: &str) -> Vec<u8> {
+        let tags = vec![
+            "v:1".to_string(),
+            "did:uuid".to_string(),
+            "type:image".to_string(),
+            "ts:0".to_string(),
+            "compression:png".to_string(),
+        ];
+        let line = serde_json::json!({
+            "id": id, "event": "message", "topic": "test",
+            "title": title,
+            "message": "clipshift",
+            "tags": tags,
+            "attachment": {
+                "name": "clipshift.png",
+                "url": attachment_url,
+                "size": 12345,
+                "expires": 9_999_999
+            }
+        });
+        format!("{}\n", line).into_bytes()
+    }
+
     #[test]
     fn attachment_message_extracts_url_and_compression() {
         let mut p = JsonStreamParser::new();
@@ -390,6 +414,26 @@ mod tests {
         );
         assert!(e.body.is_none());
         assert!(matches!(e.compressed, Some(Compression::Gzip)));
+        assert!(!e.encrypted);
+    }
+
+    #[test]
+    fn attachment_message_extracts_png_compression() {
+        let mut p = JsonStreamParser::new();
+        let bytes =
+            png_attachment_json_line("id2", "MacBook", "https://ntfy.sh/file/clipshift.png");
+        let events = p.push(&bytes);
+        assert_eq!(events.len(), 1);
+        let e = &events[0];
+        assert_eq!(e.id, "id2");
+        assert_eq!(e.device_name, "MacBook");
+        assert_eq!(
+            e.attachment_url.as_deref(),
+            Some("https://ntfy.sh/file/clipshift.png")
+        );
+        assert!(e.body.is_none());
+        assert!(matches!(e.compressed, Some(Compression::Png)));
+        assert_eq!(e.content_type.as_deref(), Some("image"));
         assert!(!e.encrypted);
     }
 
