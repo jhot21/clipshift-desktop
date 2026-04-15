@@ -140,7 +140,7 @@ pub fn register_listeners(
 }
 
 /// Compute a fast, non-cryptographic u64 hash of PNG bytes for echo prevention.
-/// Uses the same approach as `image::hash_rgba` — stable within a process session only.
+/// Uses the same approach as `image::hash_bytes` — stable within a process session only.
 fn hash_png(png_bytes: &[u8]) -> u64 {
     crate::image::hash_bytes(png_bytes)
 }

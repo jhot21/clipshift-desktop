@@ -349,7 +349,7 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
                     (InboundContent::Attachment(b), false) => b,
                 };
 
-                // Decompress
+                // Decompress / transcode
                 let final_bytes = match msg.compressed {
                     Some(Compression::Gzip) => {
                         match crate::compression::decompress(&plaintext_bytes) {
@@ -360,11 +360,25 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
                             }
                         }
                     }
-                    Some(Compression::Png)
-                    | Some(Compression::Jpeg)
-                    | Some(Compression::WebP)
-                    | Some(Compression::Heic)
-                    | None => plaintext_bytes,
+                    Some(Compression::Png) | None => plaintext_bytes,
+                    Some(Compression::Jpeg) | Some(Compression::WebP) => {
+                        match crate::image::transcode_to_png(&plaintext_bytes) {
+                            Ok(b) => b,
+                            Err(e) => {
+                                log::error!("Transcode to PNG: {e}");
+                                return;
+                            }
+                        }
+                    }
+                    Some(Compression::Heic) => {
+                        match crate::image::decode_heic_to_png(&plaintext_bytes) {
+                            Ok(b) => b,
+                            Err(e) => {
+                                log::error!("HEIC decode: {e}");
+                                return;
+                            }
+                        }
+                    }
                 };
 
                 // Apply to clipboard using shared helper (handles both text and image)

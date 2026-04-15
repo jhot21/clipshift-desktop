@@ -88,15 +88,6 @@ pub(crate) fn hash_bytes(data: &[u8]) -> u64 {
     hasher.finish()
 }
 
-/// Compute a fast, non-cryptographic u64 hash of raw RGBA bytes.
-///
-/// Suitable for clipboard echo-prevention deduplication within a single
-/// process session. **Not** stable across process restarts or Rust versions;
-/// do not persist or serialize this value.
-pub(crate) fn hash_rgba(rgba: &[u8]) -> u64 {
-    hash_bytes(rgba)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,16 +152,16 @@ mod tests {
     }
 
     #[test]
-    fn hash_rgba_is_deterministic() {
+    fn hash_bytes_is_deterministic() {
         let rgba = vec![1u8, 2, 3, 4, 5, 6, 7, 8];
-        assert_eq!(hash_rgba(&rgba), hash_rgba(&rgba));
+        assert_eq!(hash_bytes(&rgba), hash_bytes(&rgba));
     }
 
     #[test]
-    fn hash_rgba_differs_for_different_input() {
+    fn hash_bytes_differs_for_different_input() {
         let a = vec![1u8, 2, 3, 4];
         let b = vec![5u8, 6, 7, 8];
-        assert_ne!(hash_rgba(&a), hash_rgba(&b));
+        assert_ne!(hash_bytes(&a), hash_bytes(&b));
     }
 
     #[test]

@@ -423,7 +423,7 @@ impl SyncEngine {
             (InboundContent::Attachment(b), false) => b,
         };
 
-        // 4. Decompress (if applicable)
+        // 4. Decompress / transcode (if applicable)
         let final_bytes = match msg_compressed {
             Some(Compression::Gzip) => match compression::decompress(&plaintext_bytes) {
                 Ok(b) => b,
@@ -433,9 +433,22 @@ impl SyncEngine {
                 }
             },
             Some(Compression::Png) => plaintext_bytes,
-            Some(Compression::Jpeg) | Some(Compression::WebP) | Some(Compression::Heic) => {
-                plaintext_bytes
+            Some(Compression::Jpeg) | Some(Compression::WebP) => {
+                match crate::image::transcode_to_png(&plaintext_bytes) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        log::error!("Transcode to PNG: {}", e);
+                        return;
+                    }
+                }
             }
+            Some(Compression::Heic) => match crate::image::decode_heic_to_png(&plaintext_bytes) {
+                Ok(b) => b,
+                Err(e) => {
+                    log::error!("HEIC decode: {}", e);
+                    return;
+                }
+            },
             None => plaintext_bytes,
         };
 
