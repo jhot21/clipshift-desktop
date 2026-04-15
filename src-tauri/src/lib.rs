@@ -318,9 +318,13 @@ async fn setup(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Note: dark_light::detect() on Linux may block up to 25ms per call (D-Bus timeout);
     // the 2-second interval makes this negligible.
     let tray_for_theme = Arc::clone(&tray);
+    let shutdown_for_theme = shutdown.clone();
     std::thread::spawn(move || {
         let mut previous_mode = dark_light::detect().unwrap_or(dark_light::Mode::Unspecified);
         loop {
+            if shutdown_for_theme.is_cancelled() {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_secs(2));
             let mode = dark_light::detect().unwrap_or(dark_light::Mode::Unspecified);
             if mode != previous_mode {
