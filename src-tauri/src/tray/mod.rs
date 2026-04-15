@@ -181,42 +181,6 @@ impl TrayHandle {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn make_msg(device_name: &str, timestamp: Option<i64>) -> InboundMessage {
-        use crate::types::InboundContent;
-        InboundMessage {
-            id: "test".into(),
-            device_name: device_name.into(),
-            device_id: None,
-            timestamp,
-            version: Some(1),
-            content_type: Some("text".into()),
-            content: InboundContent::Body("hello".into()),
-            compressed: None,
-            encrypted: false,
-        }
-    }
-
-    #[test]
-    fn label_without_timestamp_shows_device_name_only() {
-        let msg = make_msg("MacBook", None);
-        let label = format_last_received_label(&msg);
-        assert_eq!(label, "From MacBook");
-    }
-
-    #[test]
-    fn label_with_timestamp_includes_time() {
-        let msg = make_msg("MacBook", Some(1711065600000)); // 2024-03-22 00:00:00 UTC
-        let label = format_last_received_label(&msg);
-        assert!(label.starts_with("From MacBook · "), "label was: {label}");
-        // Time portion varies by local timezone — just check format presence
-        assert!(label.contains(':'), "label was: {label}");
-    }
-}
-
 pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
     use tauri::Emitter;
     use tauri::Manager;
@@ -375,5 +339,41 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
             });
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_msg(device_name: &str, timestamp: Option<i64>) -> InboundMessage {
+        use crate::types::InboundContent;
+        InboundMessage {
+            id: "test".into(),
+            device_name: device_name.into(),
+            device_id: None,
+            timestamp,
+            version: Some(1),
+            content_type: Some("text".into()),
+            content: InboundContent::Body("hello".into()),
+            compressed: None,
+            encrypted: false,
+        }
+    }
+
+    #[test]
+    fn label_without_timestamp_shows_device_name_only() {
+        let msg = make_msg("MacBook", None);
+        let label = format_last_received_label(&msg);
+        assert_eq!(label, "From MacBook");
+    }
+
+    #[test]
+    fn label_with_timestamp_includes_time() {
+        let msg = make_msg("MacBook", Some(1711065600000)); // 2024-03-22 00:00:00 UTC
+        let label = format_last_received_label(&msg);
+        assert!(label.starts_with("From MacBook · "), "label was: {label}");
+        // Time portion varies by local timezone — just check format presence
+        assert!(label.contains(':'), "label was: {label}");
     }
 }
