@@ -146,6 +146,8 @@ pub struct SyncEngine {
     /// Tracks the last value written by inbound sync so the clipboard listener can skip it.
     pub(crate) last_written: Arc<Mutex<String>>,
     /// Hash of the last RGBA image written to clipboard by inbound sync (echo prevention).
+    /// Written by handle_msg after inbound image clipboard write (Task 8 / inbound image pipeline).
+    #[allow(dead_code)]
     pub(crate) last_written_image_hash: Arc<Mutex<Option<u64>>>,
     /// Last inbound message (possibly encrypted). Updated even when paused.
     pub(crate) last_received: Arc<Mutex<Option<InboundMessage>>>,
