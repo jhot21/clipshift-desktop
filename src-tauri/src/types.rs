@@ -1,14 +1,19 @@
 use crate::clipboard::content::ClipboardContent;
 
-/// Identifies the compression algorithm applied to a message payload.
+/// Identifies the compression algorithm or image encoding applied to a message payload.
 /// Travels with both outbound and inbound messages so each layer knows
 /// exactly what was applied without re-parsing tags.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Compression {
     Gzip,
-    /// Images are PNG-encoded (already compressed); this tag tells the receiver
-    /// to decode PNG→RGBA rather than gunzip.
+    /// Images are PNG-encoded; receiver writes bytes directly to clipboard.
     Png,
+    /// Images are JPEG-encoded; receiver transcodes to PNG before clipboard write.
+    Jpeg,
+    /// Images are WebP-encoded; receiver transcodes to PNG before clipboard write.
+    WebP,
+    /// Images are HEIC/HEIF-encoded; receiver transcodes to PNG before clipboard write.
+    Heic,
 }
 
 /// Typed payload for an outbound message.
@@ -155,5 +160,13 @@ mod tests {
         assert_eq!(msg.version, 1);
         assert_eq!(msg.content_type, "text");
         assert!(matches!(&msg.payload, OutboundPayload::Body(s) if s == "hello"));
+    }
+
+    #[test]
+    fn compression_new_variants_exist_and_are_eq() {
+        assert_eq!(Compression::Jpeg, Compression::Jpeg);
+        assert_eq!(Compression::WebP, Compression::WebP);
+        assert_eq!(Compression::Heic, Compression::Heic);
+        assert_ne!(Compression::Jpeg, Compression::Png);
     }
 }

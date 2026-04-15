@@ -360,7 +360,7 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
                             }
                         }
                     }
-                    Some(Compression::Png) | None => plaintext_bytes,
+                    Some(Compression::Png) | Some(Compression::Jpeg) | Some(Compression::WebP) | Some(Compression::Heic) | None => plaintext_bytes,
                 };
 
                 // Apply to clipboard using shared helper (handles both text and image)
