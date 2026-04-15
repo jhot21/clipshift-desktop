@@ -126,6 +126,51 @@ pub(crate) fn image_to_payload(
     }
 }
 
+/// Apply decrypted and decompressed inbound bytes to the clipboard.
+///
+/// Dispatches on `content_type`:
+/// - `None` or `"text"`: interpret bytes as UTF-8, write as text.
+/// - `"image"`: write bytes as PNG directly to clipboard.
+/// - Any other type: log and return Ok (silent skip).
+///
+/// On success, updates the echo-prevention guard (`last_written` or `last_written_image_hash`)
+/// so the clipboard listener does not re-send the content we just wrote.
+pub(crate) async fn apply_inbound_content(
+    content_type: Option<&str>,
+    bytes: Vec<u8>,
+    clipboard: &tauri_plugin_clipboard::Clipboard,
+    last_written: &tokio::sync::Mutex<String>,
+    last_written_image_hash: &tokio::sync::Mutex<Option<u64>>,
+) -> Result<(), crate::error::AppError> {
+    match content_type {
+        None | Some("text") => {
+            let text = String::from_utf8(bytes).map_err(|e| {
+                crate::error::AppError::Backend(format!("inbound bytes are not valid UTF-8: {}", e))
+            })?;
+            clipboard.write_text(text.clone()).map_err(|e| {
+                crate::error::AppError::Backend(format!("clipboard write failed: {}", e))
+            })?;
+            *last_written.lock().await = text;
+            Ok(())
+        }
+        Some("image") => {
+            let hash = crate::image::hash_bytes(&bytes);
+            clipboard.write_image_binary(bytes).map_err(|e| {
+                crate::error::AppError::Backend(format!("clipboard image write failed: {}", e))
+            })?;
+            *last_written_image_hash.lock().await = Some(hash);
+            Ok(())
+        }
+        Some(t) => {
+            log::debug!(
+                "apply_inbound_content: unsupported content type '{}', skipping",
+                t
+            );
+            Ok(())
+        }
+    }
+}
+
 pub struct SyncEngine {
     pub(crate) clip_rx: mpsc::Receiver<ClipEvent>,
     pub(crate) msg_rx: mpsc::Receiver<InboundMessage>,
@@ -391,70 +436,27 @@ impl SyncEngine {
             None => plaintext_bytes,
         };
 
-        // 5. Dispatch on content type — extension point for future content types
-        match msg_content_type.as_deref() {
-            // None: treat as "text" for backward compatibility with senders that omit the type tag.
-            None | Some("text") => {
-                let text = match String::from_utf8(final_bytes) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        log::error!("Decrypted/decompressed bytes not valid UTF-8: {}", e);
-                        return;
-                    }
-                };
-                let clipboard = self.app.state::<tauri_plugin_clipboard::Clipboard>();
-                match clipboard.write_text(text.clone()) {
-                    Ok(()) => {
-                        log::info!("Inbound sync applied ({} chars)", text.chars().count());
-                        *self.last_written.lock().await = text;
-                    }
-                    Err(e) => {
-                        log::error!("Failed to write clipboard: {}", e);
-                        self.tray.set_status(SyncStatus::Error(format!(
-                            "Clipboard write failed: {}",
-                            e
-                        )));
-                        return;
-                    }
-                }
-            }
-            Some("image") => {
-                // PNG bytes are already in final_bytes (Compression::Png passes through unchanged).
-                // Write directly as PNG — write_image_binary takes PNG bytes.
-                use tauri::Manager;
-                let clipboard = self.app.state::<tauri_plugin_clipboard::Clipboard>();
-                // Hash and capture len before moving final_bytes into write_image_binary.
-                let hash = crate::image::hash_bytes(&final_bytes);
-                let byte_len = final_bytes.len();
-                match clipboard.write_image_binary(final_bytes) {
-                    Ok(()) => {
-                        *self.last_written_image_hash.lock().await = Some(hash);
-                        log::info!(
-                            "Inbound image sync applied ({} bytes PNG, id={})",
-                            byte_len,
-                            msg_id
-                        );
-                    }
-                    Err(e) => {
-                        log::error!("Failed to write image to clipboard: {}", e);
-                        self.tray.set_status(SyncStatus::Error(format!(
-                            "Clipboard write failed: {}",
-                            e
-                        )));
-                        return;
-                    }
-                }
-            }
-            // future: Some("files") => { /* unzip, write files to clipboard */ }
-            Some(t) => {
-                log::debug!(
-                    "Skipping message id={} — unsupported content type '{}'",
-                    msg_id,
-                    t
-                );
-                return;
-            }
+        // 5. Dispatch on content type via shared helper
+        let clipboard = self.app.state::<tauri_plugin_clipboard::Clipboard>();
+        if let Err(e) = apply_inbound_content(
+            msg_content_type.as_deref(),
+            final_bytes,
+            &clipboard,
+            &self.last_written,
+            &self.last_written_image_hash,
+        )
+        .await
+        {
+            log::error!("apply_inbound_content (id={}): {}", msg_id, e);
+            self.tray
+                .set_status(SyncStatus::Error(format!("Clipboard write failed: {}", e)));
+            return;
         }
+        log::info!(
+            "Inbound sync applied (id={} type={:?})",
+            msg_id,
+            msg_content_type
+        );
 
         // 6. Notify (only if notifications are enabled in config)
         let notifications_enabled = self.config.read().await.notifications_enabled;
