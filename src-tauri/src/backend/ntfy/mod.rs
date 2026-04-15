@@ -7,7 +7,7 @@ use crate::types::{Compression, InboundContent, InboundMessage, OutboundMessage,
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::Serialize;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 /// Private wire payload — only used inside this module.
 #[derive(Serialize)]
@@ -185,8 +185,13 @@ impl SyncBackend for NtfyBackend {
     /// Makes one SSE connection and streams events to `tx`.
     /// Returns the number of events successfully sent.
     /// Does NOT reconnect — SseTask owns the retry loop.
-    async fn subscribe(&self, tx: mpsc::Sender<InboundMessage>) -> Result<usize, AppError> {
+    async fn subscribe(
+        &self,
+        tx: mpsc::Sender<InboundMessage>,
+        connected_tx: oneshot::Sender<()>,
+    ) -> Result<usize, AppError> {
         if self.topic.is_empty() {
+            // connected_tx dropped here without firing — caller treats as "never connected"
             return Ok(0);
         }
         let url = format!("{}/{}/json", self.host.trim_end_matches('/'), self.topic);
@@ -197,11 +202,14 @@ impl SyncBackend for NtfyBackend {
             .await
             .map_err(|e| AppError::Backend(e.to_string()))?;
         if !resp.status().is_success() {
+            // connected_tx dropped here without firing
             return Err(AppError::Backend(format!(
                 "ntfy subscribe returned {}",
                 resp.status()
             )));
         }
+        // Stream is live — signal the caller that we are Connected.
+        let _ = connected_tx.send(());
         let mut parser = JsonStreamParser::new();
         let mut count = 0usize;
         loop {

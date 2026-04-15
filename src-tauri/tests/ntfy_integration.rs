@@ -5,7 +5,7 @@ use clipshift_desktop_lib::{
     backend::{ntfy::NtfyBackend, SyncBackend},
     types::{InboundContent, OutboundMessage, OutboundPayload},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, Duration};
 
 const HOST: &str = "http://127.0.0.1:8080";
@@ -50,7 +50,8 @@ async fn subscribe_receives_published_message() {
 
     let (msg_tx, mut msg_rx) = mpsc::channel(10);
     tokio::spawn(async move {
-        let _ = subscriber.subscribe(msg_tx).await;
+        let (connected_tx, _connected_rx) = oneshot::channel();
+        let _ = subscriber.subscribe(msg_tx, connected_tx).await;
     });
     sleep(Duration::from_millis(500)).await; // wait for SSE connection
 
