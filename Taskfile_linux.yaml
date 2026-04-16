@@ -8,7 +8,12 @@ tasks:
       - >-
         sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential
         curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev
-        librsvg2-dev libheif-dev
+        librsvg2-dev cmake libde265-dev libx265-dev pkg-config
+      - git clone --depth 1 --branch v1.21.2 https://github.com/strukturag/libheif.git /tmp/libheif # Note: keep version in sync with what libheif-sys crate expects
+      - cmake -S /tmp/libheif -B /tmp/libheif/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DWITH_EXAMPLES=OFF -DWITH_TESTS=OFF
+      - cmake --build /tmp/libheif/build --parallel $(nproc)
+      - sudo cmake --install /tmp/libheif/build
+      - sudo ldconfig
   build:
     desc: Build for Linux AMD64 (AppImage)
     cmds:
