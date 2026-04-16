@@ -5,6 +5,7 @@ tasks:
     desc: Installs build dependencies for windows
     cmds:
       - vcpkg install libheif:x64-windows
+      - vcpkg install libheif:x64-windows-static-md
   build:
     desc: Build for Windows AMD64 (NSIS installer + standalone exe)
     cmds:
