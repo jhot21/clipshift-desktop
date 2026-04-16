@@ -1,6 +1,10 @@
 version: "3"
 
 tasks:
+  deps:windows:
+    desc: Installs build dependencies for windows
+    cmds:
+      - vcpkg install libheif:x64-windows
   build:
     desc: Build for Windows AMD64 (NSIS installer + standalone exe)
     cmds:
